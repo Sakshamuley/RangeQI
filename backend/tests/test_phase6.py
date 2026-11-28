@@ -292,18 +292,18 @@ class TestRecommendEndpoint:
         }
 
     def test_returns_200(self, client):
-        with patch("app.services.recommend_service.get_full_route",
+        with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
-             patch("app.services.recommend_service._get_predictor") as mp:
-            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
             resp = client.post("/api/recommend", json=self._base_body())
         assert resp.status_code == 200
 
     def test_response_has_required_fields(self, client):
-        with patch("app.services.recommend_service.get_full_route",
+        with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
-             patch("app.services.recommend_service._get_predictor") as mp:
-            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
             resp = client.post("/api/recommend", json=self._base_body())
         data = resp.json()
         for key in ("scan_id", "trip_distance_km", "required_km",
@@ -311,10 +311,10 @@ class TestRecommendEndpoint:
             assert key in data, f"Missing key: {key}"
 
     def test_recommendations_sorted_by_verdict_then_margin(self, client):
-        with patch("app.services.recommend_service.get_full_route",
+        with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
-             patch("app.services.recommend_service._get_predictor") as mp:
-            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
             resp = client.post("/api/recommend", json=self._base_body())
         recs = resp.json()["recommendations"]
         tier = {"Suitable": 0, "Marginal": 1, "Not suitable": 2}
@@ -322,18 +322,19 @@ class TestRecommendEndpoint:
             t_curr = tier[recs[i]["verdict"]]
             t_next = tier[recs[i + 1]["verdict"]]
             if t_curr == t_next:
-                assert recs[i]["range_margin_km"] >= recs[i + 1]["range_margin_km"], \
-                    "Within same tier, should be sorted by descending margin"
+                assert recs[i]["range_margin_km"] >= recs[i + 1]["range_margin_km"] or \
+                       recs[i].get("tie_group") == recs[i + 1].get("tie_group"), \
+                    "Within same tier, should be sorted by descending margin (or same tie group)"
             else:
                 assert t_curr <= t_next, "Tiers must be in Suitable→Marginal→Not suitable order"
 
     def test_body_type_filter(self, client):
         body = self._base_body()
         body["body_type"] = "hatchback"
-        with patch("app.services.recommend_service.get_full_route",
+        with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
-             patch("app.services.recommend_service._get_predictor") as mp:
-            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*1, [135.0]*1, [165.0]*1, True, [])):
             resp = client.post("/api/recommend", json=body)
         recs = resp.json()["recommendations"]
         assert all(r["body_type"] == "hatchback" for r in recs)
@@ -341,10 +342,10 @@ class TestRecommendEndpoint:
     def test_reserve_pct_affects_required_km(self, client):
         body_10 = {**self._base_body(), "reserve_pct": 10.0}
         body_20 = {**self._base_body(), "reserve_pct": 20.0}
-        with patch("app.services.recommend_service.get_full_route",
+        with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
-             patch("app.services.recommend_service._get_predictor") as mp:
-            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
             r10 = client.post("/api/recommend", json=body_10).json()
             r20 = client.post("/api/recommend", json=body_20).json()
         assert r20["required_km"] > r10["required_km"]
@@ -352,19 +353,19 @@ class TestRecommendEndpoint:
     def test_round_trip_doubles_trip_distance(self, client):
         body_ow = {**self._base_body(), "round_trip": False}
         body_rt = {**self._base_body(), "round_trip": True}
-        with patch("app.services.recommend_service.get_full_route",
+        with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
-             patch("app.services.recommend_service._get_predictor") as mp:
-            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
             r_ow = client.post("/api/recommend", json=body_ow).json()
             r_rt = client.post("/api/recommend", json=body_rt).json()
         assert abs(r_rt["trip_distance_km"] - 2 * r_ow["trip_distance_km"]) < 0.1
 
     def test_per_result_has_energy_breakdown(self, client):
-        with patch("app.services.recommend_service.get_full_route",
+        with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
-             patch("app.services.recommend_service._get_predictor") as mp:
-            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
             resp = client.post("/api/recommend", json=self._base_body())
         for r in resp.json()["recommendations"]:
             bd = r["energy_breakdown"]
@@ -377,18 +378,18 @@ class TestRecommendEndpoint:
         route_with_warning = dict(MOCK_ROUTE_INFO,
                                   fallback_warnings=["Weather API unavailable; using season average."],
                                   weather_fallback=True)
-        with patch("app.services.recommend_service.get_full_route",
+        with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=route_with_warning)), \
-             patch("app.services.recommend_service._get_predictor") as mp:
-            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
             resp = client.post("/api/recommend", json=self._base_body())
         assert len(resp.json()["fallback_warnings"]) > 0
 
     def test_scan_id_returned_and_persisted(self, client, db):
-        with patch("app.services.recommend_service.get_full_route",
+        with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
-             patch("app.services.recommend_service._get_predictor") as mp:
-            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
             resp = client.post("/api/recommend", json=self._base_body())
         scan_id = resp.json()["scan_id"]
         assert scan_id is not None
@@ -399,10 +400,10 @@ class TestRecommendEndpoint:
 
     def test_null_price_warning_when_price_filter_applied(self, client):
         body = {**self._base_body(), "price_min_lakh": 10.0, "price_max_lakh": 50.0}
-        with patch("app.services.recommend_service.get_full_route",
+        with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
-             patch("app.services.recommend_service._get_predictor") as mp:
-            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([], [], [], True, [])):
             resp = client.post("/api/recommend", json=body)
         # All prices are NULL → warning should appear
         warnings = resp.json()["fallback_warnings"]
@@ -454,3 +455,205 @@ class TestGeocodeEndpoint:
                    side_effect=ValueError("Location not found: 'xyzzy123'")):
             resp = client.get("/api/geocode?place=xyzzy123")
         assert resp.status_code == 404
+
+
+# ── 6. Phase 6: Ranking rules ─────────────────────────────────────────────────
+
+class TestPhase6Ranking:
+    """Tests for marginal_count, tie groups, closest EVs, and tiebreaking."""
+
+    def _make_ev_result(self, verdict, margin_km, trip_energy_kwh=10.0, price=None, ev_id=None):
+        from app.schemas import EVRecommendResult, RangeQuantiles, EnergyTermBreakdown, CarbonComparison
+        return EVRecommendResult(
+            ev_model_id=ev_id or hash(verdict + str(margin_km)) % 10000,
+            model_name=f"EV_{verdict}_{margin_km}",
+            variant=None,
+            body_type="hatchback",
+            ex_showroom_price_lakh=price,
+            price_assumed=True,
+            claimed_range_km=200.0,
+            claimed_cycle="MIDC",
+            predicted_range=RangeQuantiles(p10=100.0, p50=150.0, p90=200.0),
+            verdict=verdict,
+            range_margin_km=margin_km,
+            range_margin_pct=margin_km / 150.0 * 100,
+            trip_energy_kwh=trip_energy_kwh,
+            energy_wh_per_km=100.0,
+            trip_cost_inr=80.0,
+            energy_breakdown=EnergyTermBreakdown(
+                aero_wh_per_km=20.0, rolling_wh_per_km=15.0,
+                gradient_wh_per_km=0.0, inertia_wh_per_km=10.0,
+                regen_wh_per_km=-5.0, auxiliary_wh_per_km=10.0,
+                hvac_wh_per_km=5.0, total_wh_per_km=55.0,
+            ),
+            carbon=CarbonComparison(
+                ev_co2_kg=5.0, petrol_co2_kg=23.0, co2_saved_kg=18.0,
+                ev_cost_inr=80.0, petrol_cost_inr=1000.0, cost_saved_inr=920.0,
+                trip_distance_km=100.0, trip_energy_kwh=10.0,
+            ),
+        )
+
+    def test_feasible_count_only_suitable(self):
+        """feasible_count must count only Suitable, not Marginal."""
+        from app.services.recommend_service import _assign_tie_groups, _sort_with_tiebreak
+        results = [
+            self._make_ev_result("Suitable", 20.0, ev_id=1),
+            self._make_ev_result("Marginal", 5.0, ev_id=2),
+            self._make_ev_result("Not suitable", -10.0, ev_id=3),
+        ]
+        results = _assign_tie_groups(results)
+        results = _sort_with_tiebreak(results)
+        feasible = sum(1 for r in results if r.verdict == "Suitable")
+        marginal  = sum(1 for r in results if r.verdict == "Marginal")
+        assert feasible == 1
+        assert marginal == 1
+
+    def test_marginal_count_in_response(self, client):
+        """RecommendResponse must include marginal_count."""
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+            resp = client.post("/api/recommend", json={
+                "route": {
+                    "start_lat": 18.5204, "start_lon": 73.8567,
+                    "end_lat": 19.0760, "end_lon": 72.8777,
+                },
+                "driving_style": "normal",
+                "num_passengers": 2,
+                "ac_on": True,
+                "reserve_pct": 10.0,
+                "round_trip": False,
+            })
+        data = resp.json()
+        assert "marginal_count" in data, "Response must include marginal_count"
+        assert isinstance(data["marginal_count"], int)
+
+    def test_tie_groups_assigned(self):
+        """EVs within TIE_MARGIN_KM of each other share a tie_group."""
+        from app.services.recommend_service import _assign_tie_groups, TIE_MARGIN_KM
+        results = [
+            self._make_ev_result("Suitable", 10.0, ev_id=1),
+            self._make_ev_result("Suitable", 10.02, ev_id=2),   # within 0.05
+            self._make_ev_result("Suitable", 20.0, ev_id=3),    # separate group
+        ]
+        results = _assign_tie_groups(results)
+        # Sort by tie_group and margin to verify grouping
+        by_id = {r.ev_model_id: r for r in results}
+        assert by_id[1].tie_group == by_id[2].tie_group, (
+            "EVs within TIE_MARGIN_KM should share tie_group"
+        )
+        assert by_id[3].tie_group != by_id[1].tie_group, (
+            "EV with margin 20.0 should be in a different tie_group"
+        )
+
+    def test_different_tiers_different_groups(self):
+        """EVs in different verdict tiers always get different tie_group."""
+        from app.services.recommend_service import _assign_tie_groups
+        results = [
+            self._make_ev_result("Suitable", 10.0, ev_id=1),
+            self._make_ev_result("Marginal", 10.0, ev_id=2),  # same margin, different tier
+        ]
+        results = _assign_tie_groups(results)
+        by_id = {r.ev_model_id: r for r in results}
+        assert by_id[1].tie_group != by_id[2].tie_group, (
+            "Different verdict tiers must have different tie_group even if margin is same"
+        )
+
+    def test_tiebreak_by_energy_then_price(self):
+        """Within same tie group, sort by trip_energy_kwh then price."""
+        from app.services.recommend_service import _assign_tie_groups, _sort_with_tiebreak
+        # Two Suitable EVs with almost identical margins (same tie group)
+        results = [
+            self._make_ev_result("Suitable", 10.02, trip_energy_kwh=15.0, price=50.0, ev_id=1),
+            self._make_ev_result("Suitable", 10.00, trip_energy_kwh=12.0, price=60.0, ev_id=2),
+        ]
+        results = _assign_tie_groups(results)
+        results = _sort_with_tiebreak(results)
+        # ev_id=2 has lower energy → should come first
+        assert results[0].ev_model_id == 2, (
+            "EV with lower trip_energy_kwh should come first within tie group"
+        )
+
+    def test_tiebreak_null_price_last(self):
+        """EV with null price comes last within tie group."""
+        from app.services.recommend_service import _assign_tie_groups, _sort_with_tiebreak
+        results = [
+            self._make_ev_result("Suitable", 10.0, trip_energy_kwh=12.0, price=None, ev_id=1),
+            self._make_ev_result("Suitable", 10.02, trip_energy_kwh=12.0, price=40.0, ev_id=2),
+        ]
+        results = _assign_tie_groups(results)
+        results = _sort_with_tiebreak(results)
+        # price=40 should come before price=None
+        priced = next(r for r in results if r.ev_model_id == 2)
+        null_p = next(r for r in results if r.ev_model_id == 1)
+        assert results.index(priced) < results.index(null_p), (
+            "EV with null price should come after EV with known price in same tie group"
+        )
+
+    def test_no_suitable_marks_closest(self):
+        """When no EV is Suitable, mark 3 closest as is_closest=True."""
+        from app.services.recommend_service import _mark_closest
+        results = [
+            self._make_ev_result("Not suitable", -5.0, ev_id=1),
+            self._make_ev_result("Not suitable", -20.0, ev_id=2),
+            self._make_ev_result("Not suitable", -3.0, ev_id=3),
+            self._make_ev_result("Not suitable", -50.0, ev_id=4),
+        ]
+        results = _mark_closest(results, n=3)
+        closest = [r for r in results if r.is_closest]
+        # ev_ids 1, 2, 3 have margins -5, -20, -3 → closest are 1, 2, 3 (top 3 by margin)
+        # Actually: -3 > -5 > -20 > -50, so closest 3 are ev_id=3, 1, 2
+        assert len(closest) == 3
+        closest_ids = {r.ev_model_id for r in closest}
+        assert 3 in closest_ids and 1 in closest_ids and 2 in closest_ids
+
+    def test_no_suitable_in_response(self, client):
+        """When no EV is Suitable, fallback_warnings should mention it."""
+        # Use very large required_km (small range) so all EVs are Not suitable
+        # Set reserve_pct so required_km > any EV's range
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value={
+                       **MOCK_ROUTE_INFO,
+                       "distance_km": 999.0,  # huge distance → all Not suitable
+                   })), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+            resp = client.post("/api/recommend", json={
+                "route": {
+                    "start_lat": 18.5204, "start_lon": 73.8567,
+                    "end_lat": 19.0760, "end_lon": 72.8777,
+                },
+                "driving_style": "normal",
+                "num_passengers": 2,
+                "ac_on": True,
+                "reserve_pct": 10.0,
+                "round_trip": False,
+            })
+        data = resp.json()
+        assert data["feasible_count"] == 0
+        # At least one warning about no suitable EVs
+        assert any("No EV" in w or "Suitable" in w or "closest" in w.lower()
+                   for w in data["fallback_warnings"])
+
+    def test_response_has_tie_group_field(self, client):
+        """Each recommendation should have a tie_group field."""
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+            resp = client.post("/api/recommend", json={
+                "route": {
+                    "start_lat": 18.5204, "start_lon": 73.8567,
+                    "end_lat": 19.0760, "end_lon": 72.8777,
+                },
+                "driving_style": "normal",
+                "num_passengers": 2,
+                "ac_on": True,
+                "reserve_pct": 10.0,
+                "round_trip": False,
+            })
+        data = resp.json()
+        for r in data["recommendations"]:
+            assert "tie_group" in r, "Each recommendation must have tie_group"
+            assert "is_closest" in r, "Each recommendation must have is_closest"

@@ -128,6 +128,7 @@ class EVRecommendResult(BaseModel):
     energy_breakdown: EnergyTermBreakdown
     carbon: CarbonComparison
     tie_group: Optional[int] = None   # EVs with margins within 5pp share a group
+    is_closest: bool = False          # True when no EV is Suitable and this is one of the 3 closest
     warnings: list[str] = []
 
 
@@ -140,6 +141,7 @@ class RecommendResponse(BaseModel):
     elevation_loss_m: float
     required_km: float
     feasible_count: int
+    marginal_count: int = 0
     recommendations: list[EVRecommendResult]
     route_profile: list[dict] = []
     fallback_warnings: list[str] = []
