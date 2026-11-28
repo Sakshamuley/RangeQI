@@ -1,5 +1,5 @@
 """
-Phase 4 → new Phase 1: Validation and calibration against Autocar India real-world range tests.
+Phase 4 → new Phase 1 → Phase 2: Validation and calibration against Autocar India real-world range tests.
 
 Source: https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105
 Date: 28 Apr 2026
@@ -79,6 +79,14 @@ GRID_ETA_N     = 19   # linspace(ETA_LO, ETA_HI, 19)
 BOOTSTRAP_N    = 1_000
 BOOTSTRAP_SEED = 42
 CALIB_SEED     = 42
+
+# -- Phase 2 LOO + bootstrap CI constants ------------------------------------
+LOO_BOOTSTRAP_N    = 10_000   # resamples for CI computation (seeded)
+LOO_BOOTSTRAP_SEED = 42
+
+# -- Phase 3 band-coverage constants -----------------------------------------
+MC_BAND_N    = 1_000   # Monte Carlo draws for band coverage
+MC_BAND_SEED = 42
 
 # -- EV physics specs ---------------------------------------------------------
 
@@ -659,6 +667,350 @@ def _write_calibrated_params(
     )
 
 
+# -- Phase 2: LOO validation ---------------------------------------------------
+
+def _loo_validation(all_cases: list[dict]) -> dict:
+    """
+    Leave-one-out validation over all 16 Autocar cases.
+    For each held-out case, fit (p_aux_kw, eta_regen) on the other 15
+    via grid search only (no bootstrap, to keep runtime manageable).
+    Predict the held-out case and collect errors.
+
+    Returns a dict with:
+      entries: list of {ev_name, measured, predicted, abs_error, pct_error}
+      mae_wh_per_km, mape_pct, spearman_rho, spearman_p_value
+    """
+    logger.info("LOO validation over %d cases …", len(all_cases))
+    entries: list[dict] = []
+
+    for i, held_out in enumerate(all_cases):
+        train_cases = [c for j, c in enumerate(all_cases) if j != i]
+        # Grid search only (no local refine) for speed; keeps LOO independent
+        best_p, best_e, _, _ = _grid_search(train_cases)
+        config = PhysicsConfig(p_aux_kw=best_p, eta_regen=best_e)
+        pred = _predict_wh_per_km(held_out["ev_name"], config)
+        meas = held_out["measured_wh_per_km"]
+        abs_err = abs(pred - meas)
+        pct_err = abs_err / meas * 100.0
+        entries.append({
+            "ev_name": held_out["ev_name"],
+            "set": held_out["set"],
+            "measured_wh_per_km": round(meas, 3),
+            "predicted_wh_per_km": round(pred, 3),
+            "abs_error_wh_per_km": round(abs_err, 3),
+            "pct_error": round(pct_err, 3),
+            "loo_p_aux_kw": round(best_p, 4),
+            "loo_eta_regen": round(best_e, 4),
+        })
+        if (i + 1) % 4 == 0:
+            logger.info("  LOO %d / %d done", i + 1, len(all_cases))
+
+    abs_errors = [e["abs_error_wh_per_km"] for e in entries]
+    pct_errors = [e["pct_error"] for e in entries]
+    mae = float(np.mean(abs_errors))
+    mape = float(np.mean(pct_errors))
+    meas_arr = np.array([e["measured_wh_per_km"] for e in entries])
+    pred_arr = np.array([e["predicted_wh_per_km"] for e in entries])
+    rho, pval = scipy.stats.spearmanr(pred_arr, meas_arr)
+
+    logger.info(
+        "LOO result — MAE=%.3f Wh/km, MAPE=%.2f%%, Spearman rho=%.4f",
+        mae, mape, rho,
+    )
+    return {
+        "n": len(entries),
+        "mae_wh_per_km": round(mae, 4),
+        "mape_pct": round(mape, 4),
+        "spearman_rho": round(float(rho), 4),
+        "spearman_p_value": round(float(pval), 6),
+        "entries": entries,
+        "note": (
+            "Out-of-sample LOO: each case predicted by a model fitted on "
+            "the other 15 Autocar cases. Grid search only (no local refine) per fold."
+        ),
+    }
+
+
+# -- Phase 2: Bootstrap confidence intervals -----------------------------------
+
+def _bootstrap_ci_metrics(
+    all_cases: list[dict],
+    full_config: PhysicsConfig,
+    n: int = LOO_BOOTSTRAP_N,
+    seed: int = LOO_BOOTSTRAP_SEED,
+) -> dict:
+    """
+    Bootstrap 95% CIs (10,000 resamples, seeded) for MAE, MAPE, Spearman
+    and paired difference vs claimed-range baseline over all 16 cases.
+
+    Uses the FULL calibrated config (all cases used for calibration, not LOO),
+    so this reports in-sample uncertainty — it is not the same as LOO.
+    """
+    rng = np.random.default_rng(seed)
+    n_cases = len(all_cases)
+
+    # Pre-compute all predictions and claimed values
+    preds = np.array([_predict_wh_per_km(c["ev_name"], full_config) for c in all_cases])
+    meas  = np.array([c["measured_wh_per_km"] for c in all_cases])
+    claimed = np.array([c["battery_kwh"] * 1000.0 / c["claimed_km"] for c in all_cases])
+
+    boot_mae: list[float] = []
+    boot_mape: list[float] = []
+    boot_rho: list[float] = []
+    boot_paired_diff: list[float] = []  # MAE_model - MAE_claimed
+
+    logger.info("Bootstrap CI computation (%d resamples) …", n)
+    for i in range(n):
+        idx = rng.integers(0, n_cases, size=n_cases)
+        p_b = preds[idx]
+        m_b = meas[idx]
+        c_b = claimed[idx]
+        ae  = np.abs(p_b - m_b)
+        boot_mae.append(float(np.mean(ae)))
+        boot_mape.append(float(np.mean(ae / m_b * 100.0)))
+        rho_b, _ = scipy.stats.spearmanr(p_b, m_b)
+        boot_rho.append(float(rho_b))
+        claimed_ae = np.abs(c_b - m_b)
+        boot_paired_diff.append(float(np.mean(ae) - float(np.mean(claimed_ae))))
+
+        if (i + 1) % 2000 == 0:
+            logger.info("  Bootstrap CI %d / %d done", i + 1, n)
+
+    def _ci(arr: list) -> dict:
+        a = np.array(arr)
+        return {
+            "mean": round(float(np.mean(a)), 5),
+            "ci_lower_95": round(float(np.percentile(a, 2.5)), 5),
+            "ci_upper_95": round(float(np.percentile(a, 97.5)), 5),
+        }
+
+    return {
+        "n": n,
+        "seed": seed,
+        "note": (
+            "Bootstrap CIs use the full calibrated config — this is IN-SAMPLE uncertainty. "
+            "Out-of-sample uncertainty is reported in loo_validation."
+        ),
+        "mae_wh_per_km": _ci(boot_mae),
+        "mape_pct": _ci(boot_mape),
+        "spearman_rho": _ci(boot_rho),
+        "paired_diff_vs_claimed_mae": _ci(boot_paired_diff),
+    }
+
+
+# -- Phase 2: Missing sources reporter ----------------------------------------
+
+def check_missing_independent_sources(csv_path: Path | None = None) -> list[str]:
+    """
+    Return a list of ev_names (Autocar rows only) that have an empty
+    'independent_source_url' column in validation_cases.csv.
+    Call this directly or via the script backend/scripts/check_sources.py.
+    """
+    path = csv_path or VALIDATION_CSV
+    missing: list[str] = []
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            if "Gaadify" in row["ev_name"]:
+                continue
+            url = row.get("independent_source_url", "").strip()
+            if not url:
+                missing.append(row["ev_name"])
+    return missing
+
+
+# -- Phase 3: Wilson CI -------------------------------------------------------
+
+def _wilson_ci(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
+    """
+    Wilson score 95% CI for a proportion k/n.
+    Returns (lower, upper) in [0, 1].
+    """
+    if n == 0:
+        return (0.0, 1.0)
+    import scipy.stats as _st
+    z = _st.norm.ppf(1.0 - alpha / 2.0)
+    p_hat = k / n
+    denom = 1.0 + z ** 2 / n
+    centre = (p_hat + z ** 2 / (2 * n)) / denom
+    spread = z * math.sqrt(p_hat * (1.0 - p_hat) / n + z ** 2 / (4 * n ** 2)) / denom
+    return (max(0.0, centre - spread), min(1.0, centre + spread))
+
+
+# -- Phase 3: Band coverage ---------------------------------------------------
+
+def _band_coverage_mc(
+    cases: list[dict],
+    n_draws: int = MC_BAND_N,
+    seed: int = MC_BAND_SEED,
+) -> dict:
+    """
+    For each case, draw n_draws configs from _sample_config and run the
+    physics model to get a distribution of Wh/km.  Compute p10/p50/p90.
+    Coverage = fraction of measured values inside [p10, p90].
+
+    Returns coverage, Wilson CI, mean band width, per-case details.
+    """
+    from app.ml.data_gen import _sample_config as _sample_cfg  # noqa: PLC0415
+
+    rng = np.random.default_rng(seed)
+    details: list[dict] = []
+    inside = 0
+
+    for c in cases:
+        wh_samples: list[float] = []
+        for _ in range(n_draws):
+            cfg = _sample_cfg(rng)
+            pred = _predict_wh_per_km(c["ev_name"], cfg)
+            wh_samples.append(pred)
+        arr = np.array(wh_samples)
+        p10 = float(np.percentile(arr, 10))
+        p50 = float(np.percentile(arr, 50))
+        p90 = float(np.percentile(arr, 90))
+        meas = c["measured_wh_per_km"]
+        in_band = p10 <= meas <= p90
+        if in_band:
+            inside += 1
+        details.append({
+            "ev_name": c["ev_name"],
+            "measured_wh_per_km": round(meas, 3),
+            "mc_p10_wh_per_km": round(p10, 3),
+            "mc_p50_wh_per_km": round(p50, 3),
+            "mc_p90_wh_per_km": round(p90, 3),
+            "band_width_wh_per_km": round(p90 - p10, 3),
+            "in_band": in_band,
+        })
+
+    n = len(cases)
+    lo, hi = _wilson_ci(inside, n)
+    mean_width = float(np.mean([d["band_width_wh_per_km"] for d in details]))
+    logger.info(
+        "MC band coverage: %d / %d = %.1f%% (Wilson 95%% CI [%.1f%%, %.1f%%])",
+        inside, n, 100 * inside / max(n, 1), 100 * lo, 100 * hi,
+    )
+    return {
+        "n": n,
+        "n_inside_band": inside,
+        "coverage": round(inside / max(n, 1), 4),
+        "wilson_ci_95_lower": round(lo, 4),
+        "wilson_ci_95_upper": round(hi, 4),
+        "mean_band_width_wh_per_km": round(mean_width, 3),
+        "n_draws": n_draws,
+        "seed": seed,
+        "note": (
+            "Band reflects assumed parameter uncertainty (bootstrap-derived sigmas). "
+            "Coverage on road tests is the real check."
+        ),
+        "details": details,
+    }
+
+
+def _band_coverage_ml(cases: list[dict]) -> dict:
+    """
+    For each case, run QuantilePredictor to get p10/p50/p90 Wh/km.
+    Uses the fixed validation scenario (50% city, 50% hw, 50 km/leg).
+    Coverage = fraction of measured values inside [p10, p90].
+    Falls back gracefully if ML model not available.
+    """
+    try:
+        from app.ml.predict import QuantilePredictor, QuantilePrediction  # noqa: PLC0415
+        predictor = QuantilePredictor()
+        ml_available = predictor.is_ready
+    except Exception:
+        ml_available = False
+
+    details: list[dict] = []
+    inside = 0
+
+    for c in cases:
+        specs = EV_SPECS.get(c["ev_name"])
+        if specs is None or not ml_available:
+            details.append({
+                "ev_name": c["ev_name"],
+                "measured_wh_per_km": round(c["measured_wh_per_km"], 3),
+                "ml_p10_wh_per_km": None,
+                "ml_p50_wh_per_km": None,
+                "ml_p90_wh_per_km": None,
+                "band_width_wh_per_km": None,
+                "in_band": None,
+                "note": "ML model unavailable or EV not in EV_SPECS",
+            })
+            continue
+
+        from app.simulator import EVSpecs as _EVSpecs  # noqa: PLC0415
+        ev = _EVSpecs(**specs)
+        try:
+            ml_pred = predictor.predict(
+                ev=ev,
+                distance_km=SCENARIO["distance_per_leg_km"],
+                mean_gradient_mpkm=0.0,
+                elevation_gain_per_km=0.0,
+                elevation_loss_per_km=0.0,
+                avg_speed_kmh=(
+                    SCENARIO["city_fraction"] * SCENARIO["city_speed_kmh"]
+                    + (1 - SCENARIO["city_fraction"]) * SCENARIO["highway_speed_kmh"]
+                ),
+                highway_fraction=1.0 - SCENARIO["city_fraction"],
+                temperature_c=SCENARIO["temperature_c"],
+                num_passengers=SCENARIO["num_passengers"],
+                ac_on=SCENARIO["ac_on"],
+                driving_style="normal",
+            )
+            p10 = ml_pred.p10_wh_per_km
+            p50 = ml_pred.p50_wh_per_km
+            p90 = ml_pred.p90_wh_per_km
+        except Exception as exc:
+            details.append({
+                "ev_name": c["ev_name"],
+                "measured_wh_per_km": round(c["measured_wh_per_km"], 3),
+                "ml_p10_wh_per_km": None,
+                "ml_p50_wh_per_km": None,
+                "ml_p90_wh_per_km": None,
+                "band_width_wh_per_km": None,
+                "in_band": None,
+                "note": f"ML predict failed: {exc}",
+            })
+            continue
+
+        meas = c["measured_wh_per_km"]
+        in_band = p10 <= meas <= p90
+        if in_band:
+            inside += 1
+        details.append({
+            "ev_name": c["ev_name"],
+            "measured_wh_per_km": round(meas, 3),
+            "ml_p10_wh_per_km": round(p10, 3),
+            "ml_p50_wh_per_km": round(p50, 3),
+            "ml_p90_wh_per_km": round(p90, 3),
+            "band_width_wh_per_km": round(p90 - p10, 3),
+            "in_band": in_band,
+        })
+
+    valid_details = [d for d in details if d.get("in_band") is not None]
+    n = len(valid_details)
+    lo, hi = _wilson_ci(inside, n) if n > 0 else (0.0, 1.0)
+    widths = [d["band_width_wh_per_km"] for d in valid_details if d.get("band_width_wh_per_km") is not None]
+    mean_width = float(np.mean(widths)) if widths else None
+
+    logger.info(
+        "ML band coverage: %d / %d = %.1f%% (Wilson 95%% CI [%.1f%%, %.1f%%])",
+        inside, n, 100 * inside / max(n, 1), 100 * lo, 100 * hi,
+    )
+    return {
+        "n": n,
+        "n_inside_band": inside,
+        "coverage": round(inside / max(n, 1), 4) if n > 0 else None,
+        "wilson_ci_95_lower": round(lo, 4) if n > 0 else None,
+        "wilson_ci_95_upper": round(hi, 4) if n > 0 else None,
+        "mean_band_width_wh_per_km": round(mean_width, 3) if mean_width is not None else None,
+        "ml_available": ml_available,
+        "note": (
+            "Band reflects assumed parameter uncertainty (from ML model training). "
+            "Coverage on road tests is the real check."
+        ),
+        "details": details,
+    }
+
+
 # -- Public API ---------------------------------------------------------------
 
 def load_calibrated_params() -> dict:
@@ -689,7 +1041,7 @@ def load_calibrated_config() -> PhysicsConfig:
 
 def run_validation() -> dict:
     """
-    Full calibration + validation pipeline.
+    Full calibration + validation pipeline (Phases 1–3).
 
     1. Load validation_cases.csv
     2. Grid-search + Nelder-Mead calibration of (p_aux_kw, eta_regen) on 5 cases
@@ -702,7 +1054,10 @@ def run_validation() -> dict:
     8. Run sensitivity (30/70, 50/50, 70/30 city/highway)
     9. Run Gaadify calibration-set cross-check
     10. Residual diagnostics
-    11. Write validation_results.json
+    11. LOO validation (Phase 2)
+    12. Bootstrap CI (Phase 2)
+    13. Band coverage — MC and ML (Phase 3)
+    14. Write validation_results.json
     """
     cases = _load_validation_cases()
     calib_cases = [c for c in cases if c["ev_name"] in CALIBRATION_CASES]
@@ -740,6 +1095,24 @@ def run_validation() -> dict:
     cross_check = _gaadify_cross_check(config)
     diagnostics = _residual_diagnostics(all_results)
 
+    # -- Phase 2 ---------------------------------------------------------------
+    logger.info("Running LOO validation ...")
+    loo = _loo_validation(cases)
+
+    logger.info("Running bootstrap CI computation ...")
+    bootstrap_ci = _bootstrap_ci_metrics(cases, config, n=LOO_BOOTSTRAP_N, seed=LOO_BOOTSTRAP_SEED)
+
+    missing_sources = check_missing_independent_sources()
+
+    # -- Phase 3 ---------------------------------------------------------------
+    logger.info("Running MC band coverage ...")
+    mc_band_all    = _band_coverage_mc(cases)
+    mc_band_calib  = _band_coverage_mc(calib_cases)
+
+    logger.info("Running ML band coverage ...")
+    ml_band_all    = _band_coverage_ml(cases)
+    ml_band_calib  = _band_coverage_ml(calib_cases)
+
     output = {
         "scenario": SCENARIO,
         "calibration_params": {
@@ -770,8 +1143,39 @@ def run_validation() -> dict:
         "claimed_baseline": claimed_baseline,
         "spearman_rank_correlation": spearman,
         "sensitivity": sensitivity,
-        "cross_check_gaadify": cross_check,
+        "cross_check_gaadify": {
+            **cross_check,
+            "calibration_set_cross_check": True,
+            "independent": False,
+            "note": (
+                "CALIBRATION-SET CROSS-CHECK, NOT INDEPENDENT. "
+                "Tata Tiago EV 24 kWh is part of the calibration set. "
+                "This check verifies scenario assumptions only."
+            ),
+        },
         "residual_diagnostics": diagnostics,
+        # Phase 2
+        "loo_validation": loo,
+        "bootstrap_ci": bootstrap_ci,
+        "missing_independent_sources": {
+            "n_missing": len(missing_sources),
+            "ev_names": missing_sources,
+            "note": (
+                "EVs with empty 'independent_source_url' in validation_cases.csv. "
+                "Run backend/scripts/check_sources.py to see this list."
+            ),
+        },
+        # Phase 3
+        "band_coverage": {
+            "note": (
+                "Band reflects assumed parameter uncertainty; "
+                "coverage on road tests is the real check."
+            ),
+            "mc_all_cases": mc_band_all,
+            "mc_calib_cases": mc_band_calib,
+            "ml_all_cases": ml_band_all,
+            "ml_calib_cases": ml_band_calib,
+        },
         "results": all_results,
         "notes": [
             "Validation target is Wh/km (= 1000 / km_per_kWh published by Autocar India).",
@@ -781,6 +1185,8 @@ def run_validation() -> dict:
             "are marked estimated in validation_cases.csv.",
             "Gaadify cross-check is a CALIBRATION-SET CROSS-CHECK, NOT INDEPENDENT. "
             "Tata Tiago EV 24 kWh is in the calibration set.",
+            "LOO validation: each case predicted by a model fitted on the other 15 cases "
+            "(grid search only per fold). This is the primary out-of-sample metric.",
         ],
     }
 
@@ -790,8 +1196,8 @@ def run_validation() -> dict:
 
     logger.info(
         "Validation complete -- calib MAPE=%.1f%%, test MAPE=%.1f%%, "
-        "claimed baseline MAPE=%.1f%%, Spearman rho=%.3f",
+        "LOO MAPE=%.1f%%, claimed baseline MAPE=%.1f%%, Spearman rho=%.3f",
         calib_metrics["mape_pct"], test_metrics["mape_pct"],
-        claimed_baseline["mape_pct"], spearman["rho"],
+        loo["mape_pct"], claimed_baseline["mape_pct"], spearman["rho"],
     )
     return output
