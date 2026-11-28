@@ -77,7 +77,7 @@ async def lifespan(app: FastAPI):
     # Run validation if available
     try:
         from app.validation import run_validation
-        run_validation(_predictor if (_predictor and _predictor.is_ready) else None)
+        run_validation()
     except Exception as exc:
         logger.warning("Validation run skipped: %s", exc)
 

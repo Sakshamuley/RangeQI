@@ -53,16 +53,29 @@ from app.ml.predict import QuantilePredictor
 
 logger = logging.getLogger(__name__)
 
-# ── Honest assumption constants ───────────────────────────────────────────────
+# -- Honest assumption constants -----------------------------------------------
 # All marked as assumed; no real-time tariff or emission data fetched.
-ELECTRICITY_PRICE_INR_PER_KWH    = 8.0    # ₹/kWh — assumed public charging
-PETROL_PRICE_INR_PER_L           = 100.0  # ₹/l  — approximate
-PETROL_KM_PER_L                  = 15.0   # km/l — assumed average petrol car
+ELECTRICITY_PRICE_INR_PER_KWH    = 8.0    # Rs/kWh -- assumed public charging
+PETROL_PRICE_INR_PER_L           = 100.0  # Rs/l  -- approximate
+PETROL_KM_PER_L                  = 15.0   # km/l -- assumed average petrol car
 GRID_EMISSION_KG_CO2_PER_KWH     = 0.72   # CEA 2022 national average
 PETROL_EMISSION_KG_CO2_PER_L     = 2.31   # combustion (IPCC standard)
 
-# Calibrated config (Phase 4 values)
-_CALIBRATED_CONFIG = PhysicsConfig(p_aux_kw=1.0, eta_regen=0.30)
+# Calibrated config loaded from data/calibrated_params.json at import time.
+# NEVER hard-code p_aux_kw or eta_regen here.
+def _load_calib_config() -> PhysicsConfig:
+    """Load calibrated PhysicsConfig from JSON; fall back to defaults with a warning."""
+    try:
+        from app.validation import load_calibrated_config  # noqa: PLC0415
+        return load_calibrated_config()
+    except FileNotFoundError as exc:
+        logger.warning(
+            "calibrated_params.json not found (%s); using PhysicsConfig defaults. "
+            "Run validation first.", exc
+        )
+        return PhysicsConfig()
+
+_CALIBRATED_CONFIG: PhysicsConfig = _load_calib_config()
 
 # Singleton ML predictor (loaded once per process)
 _predictor: Optional[QuantilePredictor] = None

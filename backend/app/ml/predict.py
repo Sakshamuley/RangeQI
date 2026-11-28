@@ -26,8 +26,22 @@ from app.ml.train import FEATURE_COLS, MODELS_DIR
 
 logger = logging.getLogger(__name__)
 
-# Calibrated config for physics fallback (Phase 4 values)
-_CALIBRATED_CONFIG = PhysicsConfig(p_aux_kw=1.0, eta_regen=0.30)
+# Calibrated config loaded from data/calibrated_params.json at import time.
+# NEVER hard-code p_aux_kw or eta_regen here.
+# Falls back to PhysicsConfig defaults only if the JSON is missing (startup order issue).
+def _load_calib_config() -> PhysicsConfig:
+    """Load calibrated PhysicsConfig from JSON; fall back to defaults with a warning."""
+    try:
+        from app.validation import load_calibrated_config  # noqa: PLC0415
+        return load_calibrated_config()
+    except FileNotFoundError as exc:
+        logger.warning(
+            "calibrated_params.json not found (%s); using PhysicsConfig defaults "
+            "for physics fallback.  Run validation first.", exc
+        )
+        return PhysicsConfig()
+
+_CALIBRATED_CONFIG: PhysicsConfig = _load_calib_config()
 
 
 @dataclass

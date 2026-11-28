@@ -68,10 +68,33 @@ SEASON_TEMP_RANGE = {
 }
 SEASON_PROBS = [0.20, 0.30, 0.30, 0.20]
 
-# ── Calibrated parameter centres (Phase 4) ───────────────────────────────────
-# These replace the prior nominals as the sampling centres.
-CALIB_P_AUX_KW  = 1.00   # calibrated; prior was 0.25
-CALIB_ETA_REGEN = 0.30   # calibrated; prior was 0.65
+# ── Calibrated parameter centres and bootstrap uncertainties -----------------
+# Loaded from data/calibrated_params.json (single source of truth).
+# Falls back to conservative defaults if the file is absent (pre-calibration).
+_CALIB_DEFAULTS = {
+    "p_aux_kw": 1.0, "eta_regen": 0.30,
+    "bootstrap_p_aux_std": 0.15, "bootstrap_eta_regen_std": 0.05,
+}
+
+def _load_calib_for_datagen() -> dict:
+    """Load calibrated params from JSON; use defaults if file missing."""
+    try:
+        from app.validation import load_calibrated_params  # noqa: PLC0415
+        return load_calibrated_params()
+    except (FileNotFoundError, ImportError):
+        logger.warning(
+            "calibrated_params.json not found; data_gen using conservative defaults. "
+            "Run validation before generating training data."
+        )
+        return _CALIB_DEFAULTS
+
+_CALIB = _load_calib_for_datagen()
+
+CALIB_P_AUX_KW  = _CALIB["p_aux_kw"]
+CALIB_ETA_REGEN = _CALIB["eta_regen"]
+# Bootstrap-derived sampling spreads (not hard-coded)
+CALIB_P_AUX_STD  = _CALIB.get("bootstrap_p_aux_std", _CALIB_DEFAULTS["bootstrap_p_aux_std"])
+CALIB_ETA_STD    = _CALIB.get("bootstrap_eta_regen_std", _CALIB_DEFAULTS["bootstrap_eta_regen_std"])
 
 # Usable battery fraction: U(0.90, 0.97) — assumed
 USABLE_FRAC_LO = 0.90
@@ -81,13 +104,15 @@ USABLE_FRAC_HI = 0.97
 def _sample_config(rng: np.random.Generator) -> PhysicsConfig:
     """
     Sample a PhysicsConfig from the uncertain-parameter distributions.
-    Centres are the Phase-4 calibrated values; spreads from PARAM_CATALOGUE.
-    The resulting spread is the sole source of the p10–p90 band.
+    Centres are the calibrated values from data/calibrated_params.json.
+    Spreads for p_aux_kw and eta_regen are the bootstrap-derived standard
+    deviations (not hard-coded); other parameters use literature values.
+    The resulting spread is the sole source of the p10-p90 band.
     """
-    crr       = float(np.clip(rng.normal(0.011, 0.002),         0.005, 0.025))
-    eta_drive = float(np.clip(rng.normal(0.92,  0.02),          0.80,  0.99))
-    eta_regen = float(np.clip(rng.normal(CALIB_ETA_REGEN, 0.05), 0.10, 0.60))
-    p_aux_kw  = float(np.clip(rng.normal(CALIB_P_AUX_KW,  0.15), 0.30, 2.00))
+    crr       = float(np.clip(rng.normal(0.011, 0.002),          0.005, 0.025))
+    eta_drive = float(np.clip(rng.normal(0.92,  0.02),           0.80,  0.99))
+    eta_regen = float(np.clip(rng.normal(CALIB_ETA_REGEN, CALIB_ETA_STD), 0.05, 0.95))
+    p_aux_kw  = float(np.clip(rng.normal(CALIB_P_AUX_KW,  CALIB_P_AUX_STD), 0.05, 3.0))
     v_wind    = float(rng.normal(0.0, 2.0))
     hvac_s    = float(np.clip(rng.uniform(0.70, 1.30), 0.50, 1.80))
 

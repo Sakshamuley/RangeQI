@@ -72,6 +72,12 @@ class PhysicsConfig:
 
 
 # ── Default config instance ───────────────────────────────────────────────────
+# This uses PRIOR NOMINALS (0.65, 0.25). For the calibrated config (single
+# source of truth) use:
+#   from app.validation import load_calibrated_config
+#   config = load_calibrated_config()
+# The calibrated values live in data/calibrated_params.json and are written
+# by run_validation() at startup. Never hard-code p_aux_kw or eta_regen here.
 DEFAULT_CONFIG = PhysicsConfig()
 
 
@@ -103,10 +109,14 @@ PARAM_CATALOGUE: dict[str, Param] = {
     ),
     "eta_regen": Param(
         nominal=0.65,
-        distribution="N(0.65, 0.05)",
-        source="[FAR16] §4; calibrated on five cases in Phase 4",
+        distribution="N(calibrated, bootstrap_std) — see data/calibrated_params.json",
+        source="[FAR16] §4; calibrated on five Autocar India cases (Phase 1)",
         units="fraction",
-        description="Regenerative braking efficiency (wheel → battery)",
+        description=(
+            "Regenerative braking efficiency (wheel -> battery). "
+            "PRIOR nominal 0.65; calibrated value in data/calibrated_params.json. "
+            "Sampling std = bootstrap_eta_regen_std from that file."
+        ),
         param_type="calibrated",
     ),
     "inertia_factor": Param(
@@ -127,10 +137,14 @@ PARAM_CATALOGUE: dict[str, Param] = {
     ),
     "P_aux_kw": Param(
         nominal=0.25,
-        distribution="N(0.25, 0.10)",
-        source="assumed; calibrated on five cases in Phase 4",
+        distribution="N(calibrated, bootstrap_std) — see data/calibrated_params.json",
+        source="assumed; calibrated on five Autocar India cases (Phase 1)",
         units="kW",
-        description="Constant auxiliary power (lights, cooling pump, 12V electronics)",
+        description=(
+            "Constant auxiliary power (lights, cooling pump, 12V electronics). "
+            "PRIOR nominal 0.25; calibrated value in data/calibrated_params.json. "
+            "Sampling std = bootstrap_p_aux_std from that file."
+        ),
         param_type="calibrated",
     ),
     "hvac_base_kw": Param(

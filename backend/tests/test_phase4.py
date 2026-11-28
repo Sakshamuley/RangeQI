@@ -130,31 +130,41 @@ class TestPredictWh:
 # ── 3. Calibration ────────────────────────────────────────────────────────────
 
 class TestCalibration:
-    def test_calibration_returns_two_params(self):
+    def test_calibration_returns_params(self):
+        """_calibrate() returns (p_aux_kw, eta_regen, structural_bound_hit)."""
         cases = _load_validation_cases()
         calib = [c for c in cases if c["ev_name"] in CALIBRATION_CASES]
-        p_aux, eta_regen = _calibrate(calib)
+        result = _calibrate(calib)
+        assert len(result) == 3, "Expected (p_aux_kw, eta_regen, structural_bound_hit)"
+        p_aux, eta_regen, structural = result
         assert isinstance(p_aux, float)
         assert isinstance(eta_regen, float)
+        assert isinstance(structural, bool)
 
     def test_calibrated_rmse_below_prior_rmse(self):
         """Calibrated params must give lower RMSE on calibration set than the prior."""
-        from app.validation import _objective
+        from app.validation import _rmse
         cases = _load_validation_cases()
         calib = [c for c in cases if c["ev_name"] in CALIBRATION_CASES]
-        prior_rmse = _objective([0.25, 0.65], calib)
-        p_aux, eta_regen = _calibrate(calib)
-        calib_rmse = _objective([p_aux, eta_regen], calib)
+        prior_rmse = _rmse(0.25, 0.65, calib)
+        p_aux, eta_regen, _ = _calibrate(calib)
+        calib_rmse = _rmse(p_aux, eta_regen, calib)
         assert calib_rmse < prior_rmse, (
             f"Calibrated RMSE ({calib_rmse:.2f}) not below prior RMSE ({prior_rmse:.2f})"
         )
 
     def test_calibrated_params_in_bounds(self):
+        """Calibrated params must be in the widened search bounds."""
+        from app.validation import P_AUX_LO, P_AUX_HI, ETA_LO, ETA_HI
         cases = _load_validation_cases()
         calib = [c for c in cases if c["ev_name"] in CALIBRATION_CASES]
-        p_aux, eta_regen = _calibrate(calib)
-        assert 0.0 <= p_aux <= 2.0
-        assert 0.30 <= eta_regen <= 0.90
+        p_aux, eta_regen, _ = _calibrate(calib)
+        assert P_AUX_LO <= p_aux <= P_AUX_HI, (
+            f"p_aux_kw={p_aux:.4f} outside bounds [{P_AUX_LO}, {P_AUX_HI}]"
+        )
+        assert ETA_LO <= eta_regen <= ETA_HI, (
+            f"eta_regen={eta_regen:.4f} outside bounds [{ETA_LO}, {ETA_HI}]"
+        )
 
 
 # ── 4. Metrics ────────────────────────────────────────────────────────────────
@@ -256,17 +266,25 @@ class TestGaadify:
 class TestRunValidation:
     """Integration test: run_validation() must produce a valid JSON file."""
 
+    def _run(self, tmp_path, monkeypatch):
+        """Run validation with a tiny bootstrap (10 resamples) for speed."""
+        import app.validation as val_mod
+        monkeypatch.setattr(val_mod, "VALIDATION_JSON", tmp_path / "v.json")
+        monkeypatch.setattr(val_mod, "CALIBRATED_PARAMS_JSON", tmp_path / "cp.json")
+        monkeypatch.setattr(val_mod, "BOOTSTRAP_N", 10)  # fast for tests
+        return val_mod.run_validation()
+
     def test_produces_json_file(self, tmp_path, monkeypatch):
         """run_validation writes validation_results.json."""
         import app.validation as val_mod
         monkeypatch.setattr(val_mod, "VALIDATION_JSON", tmp_path / "validation_results.json")
-        result = val_mod.run_validation()
+        monkeypatch.setattr(val_mod, "CALIBRATED_PARAMS_JSON", tmp_path / "cp.json")
+        monkeypatch.setattr(val_mod, "BOOTSTRAP_N", 10)
+        val_mod.run_validation()
         assert (tmp_path / "validation_results.json").exists()
 
     def test_output_has_required_top_level_keys(self, tmp_path, monkeypatch):
-        import app.validation as val_mod
-        monkeypatch.setattr(val_mod, "VALIDATION_JSON", tmp_path / "v.json")
-        result = val_mod.run_validation()
+        result = self._run(tmp_path, monkeypatch)
         required = {
             "scenario", "calibration_params", "calibration_set", "test_set",
             "claimed_baseline", "spearman_rank_correlation", "sensitivity",
@@ -276,15 +294,12 @@ class TestRunValidation:
             assert key in result, f"Missing top-level key '{key}'"
 
     def test_results_has_16_entries(self, tmp_path, monkeypatch):
-        import app.validation as val_mod
-        monkeypatch.setattr(val_mod, "VALIDATION_JSON", tmp_path / "v.json")
-        result = val_mod.run_validation()
+        result = self._run(tmp_path, monkeypatch)
         assert len(result["results"]) == 16
 
     def test_calibration_mape_below_prior(self, tmp_path, monkeypatch):
         """Calibrated MAPE on calibration set must be below the prior MAPE."""
-        import app.validation as val_mod
-        monkeypatch.setattr(val_mod, "VALIDATION_JSON", tmp_path / "v.json")
+        result = self._run(tmp_path, monkeypatch)
 
         # Prior MAPE (no calibration)
         prior_cfg = PhysicsConfig()
@@ -293,22 +308,17 @@ class TestRunValidation:
         prior_results = [_per_case_result(c, prior_cfg) for c in calib_cases]
         prior_mape = _metrics(prior_results)["mape_pct"]
 
-        result = val_mod.run_validation()
         calib_mape = result["calibration_set"]["mape_pct"]
         assert calib_mape < prior_mape, (
             f"Calibrated MAPE ({calib_mape:.1f}%) should be below prior ({prior_mape:.1f}%)"
         )
 
     def test_spearman_rho_positive(self, tmp_path, monkeypatch):
-        import app.validation as val_mod
-        monkeypatch.setattr(val_mod, "VALIDATION_JSON", tmp_path / "v.json")
-        result = val_mod.run_validation()
+        result = self._run(tmp_path, monkeypatch)
         assert result["spearman_rank_correlation"]["rho"] > 0.5
 
     def test_per_case_has_required_fields(self, tmp_path, monkeypatch):
-        import app.validation as val_mod
-        monkeypatch.setattr(val_mod, "VALIDATION_JSON", tmp_path / "v.json")
-        result = val_mod.run_validation()
+        result = self._run(tmp_path, monkeypatch)
         required_fields = {
             "ev_name", "set", "measured_wh_per_km", "predicted_wh_per_km",
             "pct_error", "claimed_wh_per_km", "claimed_pct_error",
@@ -319,8 +329,6 @@ class TestRunValidation:
                 assert f in r, f"Missing field '{f}' in result for {r.get('ev_name')}"
 
     def test_sensitivity_has_baseline_scenario(self, tmp_path, monkeypatch):
-        import app.validation as val_mod
-        monkeypatch.setattr(val_mod, "VALIDATION_JSON", tmp_path / "v.json")
-        result = val_mod.run_validation()
+        result = self._run(tmp_path, monkeypatch)
         labels = [s["label"] for s in result["sensitivity"]]
         assert any("50" in label for label in labels), "50/50 baseline must be in sensitivity"

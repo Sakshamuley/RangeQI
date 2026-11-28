@@ -1,6 +1,6 @@
 {
   "scenario": {
-    "description": "50% city (avg 35 km/h, urban stops) + 50% highway (avg 80 km/h); flat road; 28 \u00b0C; 2 occupants; AC on",
+    "description": "50% city (avg 35 km/h, urban stops) + 50% highway (avg 80 km/h); flat road; 28 degrees C; 2 occupants; AC on",
     "city_speed_kmh": 35.0,
     "highway_speed_kmh": 80.0,
     "city_fraction": 0.5,
@@ -12,9 +12,12 @@
     "distance_per_leg_km": 50.0
   },
   "calibration_params": {
-    "p_aux_kw": 1.0,
-    "eta_regen": 0.3,
-    "note": "Calibrated on 5 cases to minimise RMSE; Crr, eta_drive, HVAC parameters held fixed at prior nominals."
+    "p_aux_kw": 0.1,
+    "eta_regen": 0.1277,
+    "calibration_rmse_wh_per_km": 10.5441,
+    "bootstrap_p_aux_std": 0.3771,
+    "bootstrap_eta_regen_std": 0.0869,
+    "note": "Calibrated on 5 cases via grid search + Nelder-Mead refinement. Crr, eta_drive, HVAC parameters held fixed at prior nominals. Single source of truth: calibrated_params.json."
   },
   "calibration_set": {
     "n": 5,
@@ -25,18 +28,18 @@
       "Tata Nexon EV 45 kWh",
       "Tata Tiago EV 24 kWh"
     ],
-    "mae_wh_per_km": 10.286,
-    "mape_pct": 9.194
+    "mae_wh_per_km": 8.354,
+    "mape_pct": 7.51
   },
   "test_set": {
     "n": 11,
-    "mae_wh_per_km": 12.995,
-    "mape_pct": 9.127
+    "mae_wh_per_km": 14.015,
+    "mape_pct": 9.865
   },
   "all_cases_combined": {
     "n": 16,
-    "mae_wh_per_km": 12.149,
-    "mape_pct": 9.148
+    "mae_wh_per_km": 12.246,
+    "mape_pct": 9.129
   },
   "claimed_baseline": {
     "mae_wh_per_km": 37.955,
@@ -50,20 +53,20 @@
     {
       "label": "30% city / 70% highway",
       "city_fraction": 0.3,
-      "mape_pct": 10.988,
-      "mae_wh_per_km": 13.866
+      "mape_pct": 12.813,
+      "mae_wh_per_km": 16.684
     },
     {
       "label": "50% city / 50% highway (baseline)",
       "city_fraction": 0.5,
-      "mape_pct": 9.148,
-      "mae_wh_per_km": 12.149
+      "mape_pct": 9.129,
+      "mae_wh_per_km": 12.245
     },
     {
       "label": "70% city / 30% highway",
       "city_fraction": 0.7,
-      "mape_pct": 10.342,
-      "mae_wh_per_km": 14.812
+      "mape_pct": 11.754,
+      "mae_wh_per_km": 17.262
     }
   ],
   "cross_check_gaadify": {
@@ -72,10 +75,57 @@
     "ev_name": "Tata Tiago EV 24 kWh",
     "tested_km_approx": 185,
     "measured_wh_per_km": 129.73,
-    "predicted_wh_per_km": 130.76,
-    "pct_error": 0.79,
-    "scenario": "40% city 35 km/h + 60% highway 80 km/h; 28\u00b0C estimated; 2 occupants + 20 kg luggage (luggage modelled as extra passenger weight \u2248 20 kg)",
-    "note": "Temperature and average speeds are not published; marked estimated. 20 kg luggage added to passenger mass (2\u00d775 + 20 = 170 kg total occupant load)."
+    "predicted_wh_per_km": 128.82,
+    "pct_error": -0.7,
+    "scenario": "40% city 35 km/h + 60% highway 80 km/h; 28 degrees C estimated; 2 occupants + 20 kg luggage (luggage modelled as extra mass)",
+    "note": "CALIBRATION-SET CROSS-CHECK, NOT INDEPENDENT. Tata Tiago EV 24 kWh is part of the calibration set. This check verifies scenario assumptions only. Temperature and average speeds are not published; marked estimated."
+  },
+  "residual_diagnostics": {
+    "residuals_wh_per_km": [
+      20.74,
+      -7.41,
+      4.01,
+      -2.72,
+      -6.89,
+      -15.05,
+      -2.65,
+      33.32,
+      -15.25,
+      -7.25,
+      19.58,
+      12.41,
+      -15.39,
+      -13.0,
+      2.37,
+      17.89
+    ],
+    "ev_names": [
+      "MG Comet EV",
+      "Tata Tiago EV 24 kWh",
+      "Tata Nexon EV 45 kWh",
+      "Tata Curvv EV",
+      "Tata Harrier EV AWD",
+      "Tata Tigor EV",
+      "Citroen eC3",
+      "MG Windsor EV",
+      "Tata Nexon EV 40.5 kWh",
+      "MG ZS EV",
+      "Hyundai Creta Electric LR",
+      "Kia Carens Clavis EV",
+      "VinFast VF7 AWD",
+      "Mahindra BE 6",
+      "Mahindra XEV 9e",
+      "Mahindra XEV 9S"
+    ],
+    "spearman_vs_mass": {
+      "rho": 0.0824,
+      "p_value": 0.761733
+    },
+    "spearman_vs_battery_kwh": {
+      "rho": -0.0768,
+      "p_value": 0.777541
+    },
+    "interpretation": "No physics term added unless residual pattern is systematic and explained by a single missing term. See ASSUMPTIONS.md."
   },
   "results": [
     {
@@ -84,8 +134,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 89.5,
-      "predicted_wh_per_km": 116.54,
-      "pct_error": 30.21,
+      "predicted_wh_per_km": 110.24,
+      "pct_error": 23.17,
       "claimed_wh_per_km": 75.22,
       "claimed_pct_error": -15.96
     },
@@ -95,8 +145,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 128.7,
-      "predicted_wh_per_km": 125.65,
-      "pct_error": -2.37,
+      "predicted_wh_per_km": 121.29,
+      "pct_error": -5.76,
       "claimed_wh_per_km": 87.27,
       "claimed_pct_error": -32.19
     },
@@ -106,8 +156,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 128.4,
-      "predicted_wh_per_km": 134.99,
-      "pct_error": 5.13,
+      "predicted_wh_per_km": 132.41,
+      "pct_error": 3.12,
       "claimed_wh_per_km": 92.02,
       "claimed_pct_error": -28.33
     },
@@ -117,8 +167,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 150.6,
-      "predicted_wh_per_km": 147.71,
-      "pct_error": -1.92,
+      "predicted_wh_per_km": 147.88,
+      "pct_error": -1.81,
       "claimed_wh_per_km": 109.56,
       "claimed_pct_error": -27.25
     },
@@ -128,8 +178,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 187.0,
-      "predicted_wh_per_km": 175.14,
-      "pct_error": -6.34,
+      "predicted_wh_per_km": 180.11,
+      "pct_error": -3.69,
       "claimed_wh_per_km": 120.58,
       "claimed_pct_error": -35.52
     },
@@ -139,8 +189,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 137.2,
-      "predicted_wh_per_km": 126.57,
-      "pct_error": -7.75,
+      "predicted_wh_per_km": 122.15,
+      "pct_error": -10.97,
       "claimed_wh_per_km": 82.54,
       "claimed_pct_error": -39.84
     },
@@ -150,8 +200,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 128.2,
-      "predicted_wh_per_km": 129.51,
-      "pct_error": 1.02,
+      "predicted_wh_per_km": 125.55,
+      "pct_error": -2.07,
       "claimed_wh_per_km": 118.7,
       "claimed_pct_error": -7.41
     },
@@ -161,8 +211,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 123.5,
-      "predicted_wh_per_km": 156.04,
-      "pct_error": 26.35,
+      "predicted_wh_per_km": 156.82,
+      "pct_error": 26.98,
       "claimed_wh_per_km": 114.46,
       "claimed_pct_error": -7.32
     },
@@ -172,8 +222,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 147.1,
-      "predicted_wh_per_km": 134.54,
-      "pct_error": -8.54,
+      "predicted_wh_per_km": 131.85,
+      "pct_error": -10.36,
       "claimed_wh_per_km": 103.85,
       "claimed_pct_error": -29.4
     },
@@ -183,8 +233,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 149.3,
-      "predicted_wh_per_km": 143.41,
-      "pct_error": -3.94,
+      "predicted_wh_per_km": 142.05,
+      "pct_error": -4.85,
       "claimed_wh_per_km": 109.11,
       "claimed_pct_error": -26.92
     },
@@ -194,8 +244,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 119.0,
-      "predicted_wh_per_km": 139.27,
-      "pct_error": 17.04,
+      "predicted_wh_per_km": 138.58,
+      "pct_error": 16.45,
       "claimed_wh_per_km": 108.67,
       "claimed_pct_error": -8.68
     },
@@ -205,8 +255,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 141.2,
-      "predicted_wh_per_km": 152.93,
-      "pct_error": 8.31,
+      "predicted_wh_per_km": 153.61,
+      "pct_error": 8.79,
       "claimed_wh_per_km": 104.9,
       "claimed_pct_error": -25.71
     },
@@ -216,8 +266,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 181.5,
-      "predicted_wh_per_km": 163.39,
-      "pct_error": -9.98,
+      "predicted_wh_per_km": 166.11,
+      "pct_error": -8.48,
       "claimed_wh_per_km": 138.82,
       "claimed_pct_error": -23.51
     },
@@ -227,8 +277,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 176.1,
-      "predicted_wh_per_km": 160.69,
-      "pct_error": -8.75,
+      "predicted_wh_per_km": 163.1,
+      "pct_error": -7.38,
       "claimed_wh_per_km": 115.84,
       "claimed_pct_error": -34.22
     },
@@ -238,8 +288,8 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 173.0,
-      "predicted_wh_per_km": 170.91,
-      "pct_error": -1.21,
+      "predicted_wh_per_km": 175.37,
+      "pct_error": 1.37,
       "claimed_wh_per_km": 120.43,
       "claimed_pct_error": -30.39
     },
@@ -249,16 +299,15 @@
       "source_url": "https://www.autocarindia.com/auto-features/real-world-ev-range-tested-of-top-ev-cars-in-india-434105",
       "data_verified": true,
       "measured_wh_per_km": 165.3,
-      "predicted_wh_per_km": 177.71,
-      "pct_error": 7.51,
+      "predicted_wh_per_km": 183.19,
+      "pct_error": 10.82,
       "claimed_wh_per_km": 116.35,
       "claimed_pct_error": -29.61
     }
   ],
   "notes": [
     "Validation target is Wh/km (= 1000 / km_per_kWh published by Autocar India).",
-    "Test conditions for Autocar tests: Mumbai city+highway weekday loop, 2 occupants, AC auto 22\u00b0C, regen set per road type, fully charged. Average speed, ambient temperature and elevation are NOT published and are marked 'estimated' in validation_cases.csv.",
-    "The physics model is trained on simulated data only (Phase 5). Errors against road tests reflect assumed parameter uncertainty.",
-    "Luggage in the Gaadify cross-check (20 kg) is added to occupant mass as a direct mass increase (conservative: no change in Cd or CdA)."
+    "Test conditions for Autocar tests: Mumbai city+highway weekday loop, 2 occupants, AC auto 22 degrees C, regen set per road type, fully charged. Average speed, ambient temperature and elevation are NOT published and are marked estimated in validation_cases.csv.",
+    "Gaadify cross-check is a CALIBRATION-SET CROSS-CHECK, NOT INDEPENDENT. Tata Tiago EV 24 kWh is in the calibration set."
   ]
 }
