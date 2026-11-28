@@ -1,4 +1,4 @@
-"""FastAPI route handlers — Phase 6 update."""
+"""FastAPI route handlers — Phase 5: sync handlers + threadpool wrapping."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -24,7 +25,7 @@ from app.schemas import (
     CarbonComparison,
 )
 from app.services.route_service import get_full_route
-from app.services.recommend_service import recommend as _recommend
+from app.services.recommend_service import recommend as _recommend_sync
 from app.services.geocoding_service import geocode
 
 logger = logging.getLogger(__name__)
@@ -212,7 +213,15 @@ async def recommend(req: RecommendRequest, db: Session = Depends(get_db)):
     All prices and CO₂ figures are labelled illustrative.
     Fallback warnings are returned when any upstream API is unavailable.
     """
-    return await _recommend(req, db)
+    # Phase 5: await only the external I/O (OSRM/elevation/weather).
+    # The blocking DB+ML work is wrapped in run_in_threadpool so it runs
+    # in the threadpool rather than on the event loop.
+    route_info = await get_full_route(
+        req.route.start_lat, req.route.start_lon,
+        req.route.end_lat, req.route.end_lon,
+        db=db,
+    )
+    return await run_in_threadpool(_recommend_sync, req, db, route_info)
 
 
 # ── Predict (single-model mode) ───────────────────────────────────────────────
@@ -225,8 +234,8 @@ async def predict(req: PredictRequest, db: Session = Depends(get_db)):
     Provide ev_model_ids to select which EVs to evaluate.
     """
     from app.services.recommend_service import (
-        _segments_from_route, _evaluate_ev, _get_predictor,
-        _CALIBRATED_CONFIG, ELECTRICITY_PRICE_INR_PER_KWH,
+        _segments_from_route, _evaluate_ev,
+        ELECTRICITY_PRICE_INR_PER_KWH,
     )
     from app.simulator import range_km as phys_range_km
 

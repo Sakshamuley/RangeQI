@@ -395,19 +395,21 @@ class TestQuantilePredictor:
         assert result.p50_wh_per_km <= result.p90_wh_per_km
 
     def test_heavier_ev_predicted_higher(self, tmp_path):
-        """For same trip, heavier EV should get higher p50."""
+        """
+        Vary only kerb_weight_kg (all other specs identical) to isolate the
+        mass effect.  Heavier variant must predict higher Wh/km.
+        Note: comparing two entirely different EVs (different Cd, area, motor)
+        does NOT isolate mass, so we keep specs identical except weight.
+        """
         predictor = self._predictor_with_model(tmp_path)
 
-        light_ev = EVSpecs(
-            battery_capacity_kwh=17.3, usable_battery_kwh=16.44,
-            kerb_weight_kg=1045, drag_coefficient=0.35,
-            frontal_area_m2=2.05, motor_power_kw=42,
+        base_specs = dict(
+            battery_capacity_kwh=40.5, usable_battery_kwh=38.48,
+            drag_coefficient=0.33, frontal_area_m2=2.35, motor_power_kw=105,
         )
-        heavy_ev = EVSpecs(
-            battery_capacity_kwh=75.0, usable_battery_kwh=71.25,
-            kerb_weight_kg=2150, drag_coefficient=0.33,
-            frontal_area_m2=2.65, motor_power_kw=170,
-        )
+        light_ev = EVSpecs(kerb_weight_kg=1200, **base_specs)
+        heavy_ev = EVSpecs(kerb_weight_kg=1800, **base_specs)
+
         kw = dict(
             distance_km=100, mean_gradient_mpkm=5,
             elevation_gain_per_km=2.5, elevation_loss_per_km=2.0,
@@ -416,6 +418,7 @@ class TestQuantilePredictor:
         )
         r_light = predictor.predict(ev=light_ev, **kw)
         r_heavy = predictor.predict(ev=heavy_ev, **kw)
-        # Heavier should predict higher (note: tiny model may not be well-calibrated,
-        # but it should learn the direction from the physics-based training data)
-        assert r_heavy.p50_wh_per_km > r_light.p50_wh_per_km
+        assert r_heavy.p50_wh_per_km > r_light.p50_wh_per_km, (
+            f"Heavier EV (1800 kg) p50={r_heavy.p50_wh_per_km} should exceed "
+            f"lighter EV (1200 kg) p50={r_light.p50_wh_per_km}"
+        )
