@@ -308,47 +308,71 @@ def _predict_all_evs_vectorised(
     req: RecommendRequest,
 ) -> tuple[list[float], list[float], list[float], bool, list[str]]:
     """
-    Predict p10/p50/p90 Wh/km for ALL evs in a single vectorised call per model.
+    Predict p10/p50/p90 Wh/km for ALL evs in a single vectorised call per model
+    via QuantilePredictor.predict_batch (supports energy, ratio, conformal).
     Returns (p10s, p50s, p90s, ml_available, warnings).
-    Phase 5: one predict() per quantile model instead of one per EV.
     """
     predictor = _get_predictor()
-    warnings: list[str] = []
 
-    if not predictor.is_ready:
-        warn = predictor._load_error or "ML model unavailable; using physics fallback."
-        warnings.append(warn)
-        # Return None signals to _evaluate_ev to fall back to individual physics call
+    if not isinstance(predictor, QuantilePredictor):
         return (
             [None] * len(evs),  # type: ignore[list-item]
             [None] * len(evs),  # type: ignore[list-item]
             [None] * len(evs),  # type: ignore[list-item]
-            False, warnings,
+            False, [],
         )
 
-    rows = [_ev_to_feature_row(ev, route_info, req) for ev in evs]
-    df = pd.DataFrame(rows, columns=FEATURE_COLS)
-    X = df[FEATURE_COLS].values
+    if not predictor.is_ready:
+        warn = predictor._load_error or "ML model unavailable; using physics fallback."
+        return (
+            [None] * len(evs),  # type: ignore[list-item]
+            [None] * len(evs),  # type: ignore[list-item]
+            [None] * len(evs),  # type: ignore[list-item]
+            False, [warn],
+        )
+
+    ev_specs_list = [
+        EVSpecs(
+            battery_capacity_kwh=ev_row.battery_capacity_kwh,
+            usable_battery_kwh=ev_row.usable_battery_kwh or ev_row.battery_capacity_kwh * 0.95,
+            kerb_weight_kg=ev_row.kerb_weight_kg,
+            drag_coefficient=ev_row.drag_coefficient,
+            frontal_area_m2=ev_row.frontal_area_m2,
+            motor_power_kw=ev_row.motor_power_kw,
+        )
+        for ev_row in evs
+    ]
+
+    distance_km = route_info["distance_km"]
+    gain_m = route_info["elevation_gain_m"]
+    loss_m = route_info["elevation_loss_m"]
+    mean_grad = ((gain_m + loss_m) / 2.0) / max(distance_km, 1.0)
+    gain_per_km = gain_m / max(distance_km, 1.0)
+    loss_per_km = loss_m / max(distance_km, 1.0)
 
     t0 = time.monotonic()
-    p10_arr = predictor._models["p10"].predict(X)
-    p50_arr = predictor._models["p50"].predict(X)
-    p90_arr = predictor._models["p90"].predict(X)
-    # Enforce ordering
-    p10_arr = np.minimum(p10_arr, p50_arr)
-    p90_arr = np.maximum(p90_arr, p50_arr)
-    elapsed_ms = (time.monotonic() - t0) * 1000
+    p10s, p50s, p90s, _src, warnings = predictor.predict_batch(
+        evs=ev_specs_list,
+        distance_km=distance_km,
+        mean_gradient_mpkm=mean_grad,
+        elevation_gain_per_km=gain_per_km,
+        elevation_loss_per_km=loss_per_km,
+        avg_speed_kmh=route_info["avg_speed_kmh"],
+        highway_fraction=min(route_info["avg_speed_kmh"] / 90.0, 1.0),
+        temperature_c=route_info["temperature_c"],
+        num_passengers=req.num_passengers,
+        ac_on=req.ac_on,
+        driving_style=req.driving_style,
+        elevation_gain_m=gain_m,
+        elevation_loss_m=loss_m,
+    )
+    elapsed_ms = (time.monotonic() - t0) * 1000.0
     logger.info(
-        "Phase 5 vectorised ML predict: %d EVs in %.1f ms (%.2f ms/EV)",
+        "Phase 5 vectorised ML predict: %d EVs in %.2f ms (%.2f ms/EV; single predict() per quantile model)",
         len(evs), elapsed_ms, elapsed_ms / max(len(evs), 1),
     )
 
-    return (
-        [round(float(v), 2) for v in p10_arr],
-        [round(float(v), 2) for v in p50_arr],
-        [round(float(v), 2) for v in p90_arr],
-        True, warnings,
-    )
+    return p10s, p50s, p90s, True, warnings
 
 
 # ── Phase 6: Tie-group assignment and sorting ─────────────────────────────────

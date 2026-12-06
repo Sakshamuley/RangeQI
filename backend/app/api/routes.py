@@ -226,46 +226,13 @@ async def recommend(req: RecommendRequest, db: Session = Depends(get_db)):
 
 # ── Predict (single-model mode) ───────────────────────────────────────────────
 
-@router.post("/predict")
-async def predict(req: PredictRequest, db: Session = Depends(get_db)):
-    """
-    Check specific EV model(s) against a route — uses the same pipeline as /recommend.
-
-    Provide ev_model_ids to select which EVs to evaluate.
-    """
+def _predict_sync(req: PredictRequest, db: Session, route_info: dict) -> PredictResponse:
+    """Blocking DB + physics + ML evaluation for POST /api/predict (runs in threadpool)."""
     from app.services.recommend_service import (
-        _segments_from_route, _evaluate_ev,
-        ELECTRICITY_PRICE_INR_PER_KWH,
+        _segments_from_route,
+        _evaluate_ev,
+        _predict_all_evs_vectorised,
     )
-    from app.simulator import range_km as phys_range_km
-
-    # Resolve route
-    if req.route:
-        route_info = await get_full_route(
-            req.route.start_lat, req.route.start_lon,
-            req.route.end_lat, req.route.end_lon,
-            db=db,
-        )
-    elif req.daily_distance_km:
-        # Simple flat-road approximation when only distance is given
-        from app.simulator import SegmentData
-        route_info = {
-            "distance_km": req.daily_distance_km,
-            "duration_s": req.daily_distance_km / 60.0 * 3600,
-            "avg_speed_kmh": 60.0,
-            "elevation_gain_m": 0.0,
-            "elevation_loss_m": 0.0,
-            "start_elevation_m": 0.0,
-            "temperature_c": 28.0,
-            "gradient_segments": [(0.0, req.daily_distance_km * 50.0)],
-            "profile": [],
-            "fallback_warnings": ["No route provided — using flat-road approximation at 60 km/h, 28 °C"],
-            "route_fallback": True,
-            "elevation_fallback": True,
-            "weather_fallback": True,
-        }
-    else:
-        raise HTTPException(400, "Provide route or daily_distance_km")
 
     api_warnings: list[str] = list(route_info.get("fallback_warnings", []))
     distance_km = route_info["distance_km"]
@@ -277,24 +244,34 @@ async def predict(req: PredictRequest, db: Session = Depends(get_db)):
     if not evs:
         raise HTTPException(404, "No EV models found for the given IDs")
 
+    class _FakeReq:
+        driving_style = req.driving_style
+        num_passengers = req.num_passengers
+        ac_on = req.ac_on
+        round_trip = req.round_trip
+
+    fake_req = _FakeReq()
+    ml_p10s, ml_p50s, ml_p90s, ml_available, ml_vec_warns = _predict_all_evs_vectorised(
+        evs, route_info, fake_req  # type: ignore[arg-type]
+    )
+    if not ml_available:
+        for w in ml_vec_warns:
+            if w not in api_warnings:
+                api_warnings.append(w)
+
     predictions = []
     ml_warns: list[str] = []
-    for ev_row in evs:
-        # Build a minimal RecommendRequest-like object for _evaluate_ev
-        class _FakeReq:
-            driving_style = req.driving_style
-            num_passengers = req.num_passengers
-            ac_on = req.ac_on
-            round_trip = req.round_trip
-
+    for i, ev_row in enumerate(evs):
         try:
             r = _evaluate_ev(
-                ev_row, segments, route_info, _FakeReq(),
+                ev_row, segments, route_info, fake_req,
                 required_km=required_km,
                 trip_distance_km=trip_distance_km,
                 warnings_out=ml_warns,
+                ml_p10=ml_p10s[i],
+                ml_p50=ml_p50s[i],
+                ml_p90=ml_p90s[i],
             )
-            from app.schemas import EVPredictionResult
             predictions.append(EVPredictionResult(
                 ev_model_id=r.ev_model_id,
                 model_name=r.model_name,
@@ -322,7 +299,6 @@ async def predict(req: PredictRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(scan)
 
-    from app.schemas import PredictResponse
     return PredictResponse(
         scan_id=scan.id,
         trip_distance_km=round(trip_distance_km, 2),
@@ -334,3 +310,37 @@ async def predict(req: PredictRequest, db: Session = Depends(get_db)):
         route_profile=route_info.get("profile", [])[:200],
         api_warnings=api_warnings,
     )
+
+
+@router.post("/predict", response_model=PredictResponse)
+async def predict(req: PredictRequest, db: Session = Depends(get_db)):
+    """
+    Check specific EV model(s) against a route — uses the same pipeline as /recommend.
+    Awaits external routing I/O, then executes blocking DB/ML work in threadpool.
+    """
+    if req.route:
+        route_info = await get_full_route(
+            req.route.start_lat, req.route.start_lon,
+            req.route.end_lat, req.route.end_lon,
+            db=db,
+        )
+    elif req.daily_distance_km:
+        route_info = {
+            "distance_km": req.daily_distance_km,
+            "duration_s": req.daily_distance_km / 60.0 * 3600,
+            "avg_speed_kmh": 60.0,
+            "elevation_gain_m": 0.0,
+            "elevation_loss_m": 0.0,
+            "start_elevation_m": 0.0,
+            "temperature_c": 28.0,
+            "gradient_segments": [(0.0, req.daily_distance_km * 50.0)],
+            "profile": [],
+            "fallback_warnings": ["No route provided — using flat-road approximation at 60 km/h, 28 °C"],
+            "route_fallback": True,
+            "elevation_fallback": True,
+            "weather_fallback": True,
+        }
+    else:
+        raise HTTPException(400, "Provide route or daily_distance_km")
+
+    return await run_in_threadpool(_predict_sync, req, db, route_info)

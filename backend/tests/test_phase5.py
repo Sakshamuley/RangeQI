@@ -422,3 +422,170 @@ class TestQuantilePredictor:
             f"Heavier EV (1800 kg) p50={r_heavy.p50_wh_per_km} should exceed "
             f"lighter EV (1200 kg) p50={r_light.p50_wh_per_km}"
         )
+
+
+# ── 6. Phase 4: Ratio mode, conformal QR & vectorised predict_batch ──────────
+
+class TestPhase4RatioAndConformal:
+    def test_generate_includes_ratio_and_e0_columns(self, tmp_path):
+        df = generate(n_trips=2, n_mc=4, seed=11, output_path=tmp_path / "ratio_td.csv")
+        for col in ("e0_wh_per_km", "p10_ratio", "p50_ratio", "p90_ratio",
+                    "mc_sample_wh_per_km", "mc_sample_ratio"):
+            assert col in df.columns, f"Missing Phase 4 column: {col}"
+        assert (df["e0_wh_per_km"] > 0).all()
+        assert (df["p10_ratio"] <= df["p50_ratio"]).all()
+        assert (df["p50_ratio"] <= df["p90_ratio"]).all()
+
+    def test_train_ratio_mode_and_predict_conformal(self, tmp_path):
+        df = generate(n_trips=4, n_mc=4, seed=12, output_path=tmp_path / "td_ratio.csv")
+        csv_path = tmp_path / "td_ratio.csv"
+        models_dir = tmp_path / "models_ratio"
+        results_path = tmp_path / "br_ratio.json"
+
+        import app.ml.train as train_mod
+        import app.ml.predict as predict_mod
+        orig_tm, orig_pm, orig_res = train_mod.MODELS_DIR, predict_mod.MODELS_DIR, train_mod.RESULTS_PATH
+        train_mod.MODELS_DIR = models_dir
+        predict_mod.MODELS_DIR = models_dir
+        train_mod.RESULTS_PATH = results_path
+        try:
+            res = train(data_path=csv_path, target="ratio", evaluate_road_tests=False)
+            assert res["ml_target"] == "ratio"
+            assert "pinball_loss" in res["quantile_models"]["p50"]
+            assert "r2" in res["p50_metrics_simulated"]
+            assert res["p50_metrics_simulated"]["label"] == "simulated"
+            assert "q_symmetric_widen" in res["conformal"]
+
+            pred = QuantilePredictor()
+            assert pred.is_ready
+            assert pred.ml_target == "ratio"
+            p10s, p50s, p90s, src, _ = pred.predict_batch(
+                evs=[TINY_EV, TINY_EV],
+                distance_km=100, mean_gradient_mpkm=5,
+                elevation_gain_per_km=2.5, elevation_loss_per_km=2.0,
+                avg_speed_kmh=60, highway_fraction=0.4,
+                temperature_c=28, num_passengers=2, ac_on=True,
+                apply_conformal=True,
+            )
+            assert src == "ml"
+            assert len(p50s) == 2
+            assert p10s[0] <= p50s[0] <= p90s[0]
+        finally:
+            train_mod.MODELS_DIR = orig_tm
+            predict_mod.MODELS_DIR = orig_pm
+            train_mod.RESULTS_PATH = orig_res
+
+
+# ── 7. Phase 5: 50 concurrent ASGI requests test ─────────────────────────────
+
+class TestPhase5Concurrency:
+    def test_50_concurrent_recommend_requests(self, tmp_path):
+        """
+        50 simultaneous POST /api/recommend requests against SQLite WAL + threadpool
+        with mocked external route API: 0 errors and every response < 5 s.
+        """
+        import asyncio
+        import time
+        from unittest.mock import AsyncMock, patch
+
+        import httpx
+        from fastapi import FastAPI
+        from sqlalchemy import create_engine, event
+        from sqlalchemy.orm import sessionmaker
+
+        from app.api.routes import router as api_router
+        from app.database import get_db
+        from app.models import Base, EVModel
+
+        db_path = tmp_path / "conc_test.db"
+        test_engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+            pool_size=20,
+            max_overflow=20,
+            pool_timeout=10,
+            pool_pre_ping=True,
+        )
+
+        @event.listens_for(test_engine, "connect")
+        def _pragmas(conn, _rec):
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=5000")
+
+        Base.metadata.create_all(test_engine)
+        TestSession = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+        seed_s = TestSession()
+        seed_s.add_all([
+            EVModel(
+                model_name=f"ConcEV-{i}", body_type="suv", seats=5,
+                claimed_range_km=400 + i * 20, claimed_cycle="MIDC",
+                battery_capacity_kwh=45.0, usable_battery_kwh=42.75,
+                kerb_weight_kg=1500 + i * 50, drag_coefficient=0.32,
+                frontal_area_m2=2.35, motor_power_kw=120,
+                drag_coefficient_assumed=True, frontal_area_assumed=True,
+                usable_battery_assumed=True, drivetrain_eff_assumed=True,
+                regen_eff_assumed=True, price_assumed=True,
+                spec_source_url="https://example.com",
+            )
+            for i in range(5)
+        ])
+        seed_s.commit()
+        seed_s.close()
+
+        test_app = FastAPI()
+        test_app.include_router(api_router, prefix="/api")
+
+        def override_db():
+            s = TestSession()
+            try:
+                yield s
+            finally:
+                s.close()
+
+        test_app.dependency_overrides[get_db] = override_db
+
+        mock_route = {
+            "distance_km": 120.0,
+            "duration_s": 6000.0,
+            "avg_speed_kmh": 72.0,
+            "elevation_gain_m": 200.0,
+            "elevation_loss_m": 180.0,
+            "start_elevation_m": 100.0,
+            "end_elevation_m": 120.0,
+            "temperature_c": 28.0,
+            "waypoints": [],
+            "profile": [],
+            "gradient_segments": [(0.0, 24000.0)] * 5,
+            "fallback_warnings": [],
+        }
+        payload = {
+            "route": {"start_lat": 18.52, "start_lon": 73.85, "end_lat": 19.07, "end_lon": 72.87},
+            "driving_style": "normal",
+            "num_passengers": 2,
+            "ac_on": True,
+            "reserve_pct": 10.0,
+            "round_trip": False,
+        }
+
+        async def _run():
+            transport = httpx.ASGITransport(app=test_app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+                async def _one():
+                    t0 = time.monotonic()
+                    resp = await ac.post("/api/recommend", json=payload)
+                    return resp.status_code, time.monotonic() - t0, resp.json()
+
+                return await asyncio.gather(*[_one() for _ in range(50)])
+
+        with patch("app.api.routes.get_full_route", new=AsyncMock(return_value=mock_route)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([120.0]*5, [145.0]*5, [175.0]*5, True, [])):
+            results = asyncio.run(_run())
+
+        test_engine.dispose()
+        assert len(results) == 50
+        for status, elapsed, body in results:
+            assert status == 200, f"Non-200 status: {status}, body={body}"
+            assert elapsed < 5.0, f"Request exceeded 5s latency budget: {elapsed:.2f}s"
+            assert len(body["recommendations"]) == 5
