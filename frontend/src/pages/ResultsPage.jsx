@@ -37,7 +37,7 @@ function MetaBar({ data }) {
   )
 }
 
-function EVCard({ rec, required_km }) {
+function EVCard({ rec, required_km, showTieBadge }) {
   const [expanded, setExpanded] = useState(false)
 
   const marginColor = rec.verdict === 'Suitable'
@@ -56,6 +56,16 @@ function EVCard({ rec, required_km }) {
               <h3 className="font-semibold text-lg">{rec.model_name}</h3>
               {rec.variant && <span className="text-xs bg-slate-700 rounded px-2 py-0.5 text-slate-300">{rec.variant}</span>}
               <span className="text-xs bg-slate-700 rounded px-2 py-0.5 text-slate-400 capitalize">{rec.body_type}</span>
+              {showTieBadge && (
+                <span className="text-xs bg-indigo-950/70 border border-indigo-700/60 rounded px-2 py-0.5 text-indigo-300">
+                  Roughly equal · Group #{rec.tie_group + 1}
+                </span>
+              )}
+              {rec.is_closest && (
+                <span className="text-xs bg-amber-950/70 border border-amber-600/60 rounded px-2 py-0.5 text-amber-300">
+                  Closest option
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               {rec.claimed_range_km} km claimed ({rec.claimed_cycle})
@@ -126,7 +136,22 @@ export default function ResultsPage() {
     )
   }
 
-  const { recommendations, fallback_warnings, feasible_count, required_km } = data
+  const {
+    recommendations,
+    fallback_warnings,
+    feasible_count,
+    marginal_count = 0,
+    required_km,
+  } = data
+
+  // Count how many EVs share each tie_group to mark roughly equal options
+  const tieCounts = {}
+  for (const r of recommendations) {
+    if (r.tie_group != null) {
+      tieCounts[r.tie_group] = (tieCounts[r.tie_group] ?? 0) + 1
+    }
+  }
+  const hasTieBadge = (rec) => rec.tie_group != null && tieCounts[rec.tie_group] > 1
 
   const suitable    = recommendations.filter(r => r.verdict === 'Suitable')
   const marginal    = recommendations.filter(r => r.verdict === 'Marginal')
@@ -139,7 +164,7 @@ export default function ResultsPage() {
         <div>
           <h2 className="text-3xl font-bold">EV Suitability Results</h2>
           <p className="text-slate-400 text-sm mt-1">
-            {feasible_count} of {recommendations.length} EV{recommendations.length !== 1 ? 's' : ''} can handle this trip
+            {feasible_count} suitable, {marginal_count} marginal of {recommendations.length} EV{recommendations.length !== 1 ? 's' : ''} evaluated
           </p>
         </div>
         <Link to="/" className="text-sm text-rangeiq-500 hover:underline">← New search</Link>
@@ -148,12 +173,19 @@ export default function ResultsPage() {
       <MetaBar data={data} />
       <WarningBanner warnings={fallback_warnings} />
 
+      {feasible_count === 0 && recommendations.length > 0 && (
+        <div className="bg-amber-950/30 border border-amber-600/50 rounded-lg px-4 py-3 text-xs text-amber-200">
+          No EV is <strong>Suitable</strong> for this trip (worst-case p10 range &lt; {required_km} km).
+          The three closest options by range margin are marked below.
+        </div>
+      )}
+
       {/* ML disclosure — required */}
       <div className="bg-slate-900/60 border border-slate-700 rounded-lg px-4 py-3 text-xs text-slate-400">
         <strong className="text-slate-300">How range bands are computed:</strong>{' '}
         The ML layer is a fast emulator and uncertainty estimator of the physics model, trained
         on simulated data. p10 = conservative (worst-case), p50 = expected median, p90 = optimistic.
-        Accuracy against reality is judged only by the road-test validation — see the{' '}
+        Accuracy against reality is judged only by road-test metrics — see the{' '}
         <Link to="/about" className="text-rangeiq-500 hover:underline">Methodology</Link> page.
       </div>
 
@@ -161,7 +193,9 @@ export default function ResultsPage() {
       {suitable.length > 0 && (
         <section className="space-y-4">
           <h3 className="text-lg font-semibold text-emerald-400">✓ Suitable ({suitable.length})</h3>
-          {suitable.map(r => <EVCard key={r.ev_model_id} rec={r} required_km={required_km} />)}
+          {suitable.map(r => (
+            <EVCard key={r.ev_model_id} rec={r} required_km={required_km} showTieBadge={hasTieBadge(r)} />
+          ))}
         </section>
       )}
 
@@ -171,7 +205,9 @@ export default function ResultsPage() {
           <p className="text-xs text-slate-500">
             Expected range covers the trip, but worst-case estimate does not.
           </p>
-          {marginal.map(r => <EVCard key={r.ev_model_id} rec={r} required_km={required_km} />)}
+          {marginal.map(r => (
+            <EVCard key={r.ev_model_id} rec={r} required_km={required_km} showTieBadge={hasTieBadge(r)} />
+          ))}
         </section>
       )}
 
@@ -181,7 +217,9 @@ export default function ResultsPage() {
           <p className="text-xs text-slate-500">
             Median range estimate does not cover the required distance.
           </p>
-          {notSuitable.map(r => <EVCard key={r.ev_model_id} rec={r} required_km={required_km} />)}
+          {notSuitable.map(r => (
+            <EVCard key={r.ev_model_id} rec={r} required_km={required_km} showTieBadge={hasTieBadge(r)} />
+          ))}
         </section>
       )}
 

@@ -657,3 +657,45 @@ class TestPhase6Ranking:
         for r in data["recommendations"]:
             assert "tie_group" in r, "Each recommendation must have tie_group"
             assert "is_closest" in r, "Each recommendation must have is_closest"
+
+    def test_empty_shortlist_returns_message(self, client):
+        """Empty shortlist (no matching EVs) returns empty recommendations + warning."""
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([], [], [], True, [])):
+            resp = client.post("/api/recommend", json={
+                "route": {
+                    "start_lat": 18.5204, "start_lon": 73.8567,
+                    "end_lat": 19.0760, "end_lon": 72.8777,
+                },
+                "body_type": "mpv",  # test DB fixture has hatchback, compact_suv, suv only
+                "driving_style": "normal",
+                "num_passengers": 2,
+                "ac_on": True,
+                "reserve_pct": 10.0,
+                "round_trip": False,
+            })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["recommendations"] == []
+        assert data["feasible_count"] == 0
+        assert data["marginal_count"] == 0
+        assert any("no ev" in w.lower() for w in data["fallback_warnings"])
+
+    def test_round_trip_ranking_and_counts(self, client):
+        """Round trip doubles required_km and updates Suitable/Marginal/Not suitable verdicts."""
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+            one_way = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "round_trip": False,
+            }).json()
+            round_trip = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "round_trip": True,
+            }).json()
+        assert abs(round_trip["required_km"] - 2 * one_way["required_km"]) < 0.2
+        assert round_trip["feasible_count"] <= one_way["feasible_count"]
