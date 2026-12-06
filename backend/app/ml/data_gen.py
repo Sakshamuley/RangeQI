@@ -217,8 +217,35 @@ def generate(
     )
 
     for ev_name, spec in EV_SPECS.items():
+        nominal_cfg = PhysicsConfig(
+            p_aux_kw=CALIB_P_AUX_KW,
+            eta_regen=CALIB_ETA_REGEN,
+        )
+        nominal_ev = EVSpecs(
+            battery_capacity_kwh=spec["battery_capacity_kwh"],
+            usable_battery_kwh=spec["usable_battery_kwh"],
+            kerb_weight_kg=spec["kerb_weight_kg"],
+            drag_coefficient=spec["drag_coefficient"],
+            frontal_area_m2=spec["frontal_area_m2"],
+            motor_power_kw=spec["motor_power_kw"],
+        )
         for _ in range(n_trips):
             trip = _sample_trip(rng)
+
+            # Nominal physics estimate e_0 (for Phase 4 ratio target r = e_MC / e_0)
+            e0_res = simulate_energy_simple(
+                ev=nominal_ev,
+                distance_km=trip["distance_km"],
+                elevation_gain_m=trip["elevation_gain_m"],
+                elevation_loss_m=trip["elevation_loss_m"],
+                avg_speed_kmh=trip["avg_speed_kmh"],
+                temperature_c=trip["temperature_c"],
+                driving_style=trip["driving_style"],      # type: ignore[arg-type]
+                num_passengers=trip["num_passengers"],
+                ac_on=bool(trip["ac_on"]),
+                config=nominal_cfg,
+            )
+            e0 = max(float(e0_res.total_wh_per_km), 1.0)
 
             # --- Monte Carlo over uncertain physics parameters ---
             wh_samples: list[float] = []
@@ -249,6 +276,7 @@ def generate(
 
             arr = np.array(wh_samples)
             p10, p50, p90 = np.percentile(arr, [10, 50, 90])
+            mc_sample = float(arr[0])
 
             rows.append({
                 # EV physics features (no claimed_range_km)
@@ -270,10 +298,18 @@ def generate(
                 "num_passengers":        trip["num_passengers"],
                 "ac_on":                 trip["ac_on"],
                 "driving_style_code":    trip["driving_style_code"],
-                # Targets
-                "p10_wh_per_km":  round(float(p10), 4),
-                "p50_wh_per_km":  round(float(p50), 4),
-                "p90_wh_per_km":  round(float(p90), 4),
+                # Nominal physics estimate (feature & denominator for ratio mode)
+                "e0_wh_per_km":          round(e0, 4),
+                # Energy targets
+                "p10_wh_per_km":         round(float(p10), 4),
+                "p50_wh_per_km":         round(float(p50), 4),
+                "p90_wh_per_km":         round(float(p90), 4),
+                "mc_sample_wh_per_km":   round(mc_sample, 4),
+                # Ratio targets r = e_MC / e_0
+                "p10_ratio":             round(float(p10) / e0, 6),
+                "p50_ratio":             round(float(p50) / e0, 6),
+                "p90_ratio":             round(float(p90) / e0, 6),
+                "mc_sample_ratio":       round(mc_sample / e0, 6),
             })
 
     df = pd.DataFrame(rows)
@@ -282,3 +318,7 @@ def generate(
     df.to_csv(out, index=False)
     logger.info("Wrote %d rows to %s", len(df), out)
     return df
+
+
+# Alias used by main.py startup helper
+save_training_csv = generate

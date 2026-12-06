@@ -1,0 +1,9 @@
+{
+  "ml_target": "ratio",
+  "apply_conformal": false,
+  "q_symmetric_widen": -0.02517,
+  "q_one_sided_lower": -0.02847,
+  "q_one_sided_upper": -0.02163,
+  "alpha_symmetric": 0.2,
+  "alpha_one_sided": 0.1
+}

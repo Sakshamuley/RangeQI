@@ -13,6 +13,7 @@ validation_results.json (Phase 4).
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,11 +58,14 @@ class QuantilePrediction:
 class QuantilePredictor:
     """
     Loads and wraps the three quantile models from MODELS_DIR.
+    Supports both ML_TARGET = "energy" and "ratio" plus optional conformal
+    quantile regression widening from conformal_thresholds.json.
     Thread-safe after __init__ (models are read-only at inference).
     """
 
     def __init__(self) -> None:
         self._models: Optional[dict] = None
+        self._meta: dict = {"ml_target": "energy"}
         self._load_error: Optional[str] = None
         self._try_load()
 
@@ -74,7 +78,14 @@ class QuantilePredictor:
         try:
             import joblib
             self._models = joblib.load(path)
-            logger.info("Quantile models loaded from %s", path)
+            meta_path = MODELS_DIR / "conformal_thresholds.json"
+            if meta_path.exists():
+                with open(meta_path, encoding="utf-8") as fh:
+                    self._meta = json.load(fh)
+            logger.info(
+                "Quantile models loaded from %s (ml_target=%s)",
+                path, self._meta.get("ml_target", "energy"),
+            )
         except Exception as exc:
             self._load_error = f"Failed to load models: {exc}"
             logger.warning(self._load_error)
@@ -82,6 +93,148 @@ class QuantilePredictor:
     @property
     def is_ready(self) -> bool:
         return self._models is not None
+
+    @property
+    def ml_target(self) -> str:
+        return self._meta.get("ml_target", "energy")
+
+    def _nominal_e0(
+        self,
+        ev: EVSpecs,
+        distance_km: float,
+        elevation_gain_m: float,
+        elevation_loss_m: float,
+        avg_speed_kmh: float,
+        temperature_c: float,
+        num_passengers: int,
+        ac_on: bool,
+        driving_style: str,
+    ) -> float:
+        res = simulate_energy_simple(
+            ev=ev,
+            distance_km=distance_km,
+            elevation_gain_m=elevation_gain_m,
+            elevation_loss_m=elevation_loss_m,
+            avg_speed_kmh=avg_speed_kmh,
+            temperature_c=temperature_c,
+            driving_style=driving_style,  # type: ignore[arg-type]
+            num_passengers=num_passengers,
+            ac_on=ac_on,
+            config=_CALIBRATED_CONFIG,
+        )
+        return max(float(res.total_wh_per_km), 1.0)
+
+    def predict_batch(
+        self,
+        evs: list[EVSpecs],
+        distance_km: float,
+        mean_gradient_mpkm: float,
+        elevation_gain_per_km: float,
+        elevation_loss_per_km: float,
+        avg_speed_kmh: float,
+        highway_fraction: float,
+        temperature_c: float,
+        num_passengers: int,
+        ac_on: bool,
+        driving_style: str = "normal",
+        elevation_gain_m: float = 0.0,
+        elevation_loss_m: float = 0.0,
+        apply_conformal: Optional[bool] = None,
+    ) -> tuple[list[float], list[float], list[float], str, list[str]]:
+        """
+        Vectorised batch prediction for N candidate EVs sharing trip features.
+        Handles both energy and ratio targets, plus optional conformal widening.
+        Returns (p10s, p50s, p90s, source, warnings).
+        """
+        if not evs:
+            return [], [], [], ("ml" if self.is_ready else "physics_fallback"), []
+
+        gain_m = elevation_gain_m or elevation_gain_per_km * distance_km
+        loss_m = elevation_loss_m or elevation_loss_per_km * distance_km
+        style_code = {"calm": 0, "normal": 1, "aggressive": 2}.get(driving_style, 1)
+
+        if self.is_ready:
+            mode = self.ml_target
+            rows = []
+            e0_list: list[float] = []
+            for ev in evs:
+                row = [
+                    ev.battery_capacity_kwh,
+                    ev.usable_battery_kwh,
+                    ev.kerb_weight_kg,
+                    ev.drag_coefficient,
+                    ev.frontal_area_m2,
+                    ev.motor_power_kw,
+                    distance_km,
+                    mean_gradient_mpkm,
+                    elevation_gain_per_km,
+                    elevation_loss_per_km,
+                    avg_speed_kmh,
+                    highway_fraction,
+                    temperature_c,
+                    num_passengers,
+                    int(ac_on),
+                    style_code,
+                ]
+                if mode == "ratio":
+                    e0 = self._nominal_e0(
+                        ev, distance_km, gain_m, loss_m, avg_speed_kmh,
+                        temperature_c, num_passengers, ac_on, driving_style,
+                    )
+                    e0_list.append(e0)
+                    row.append(e0)
+                rows.append(row)
+
+            X = np.asarray(rows, dtype=float)
+            p10_arr = np.asarray(self._models["p10"].predict(X), dtype=float)
+            p50_arr = np.asarray(self._models["p50"].predict(X), dtype=float)
+            p90_arr = np.asarray(self._models["p90"].predict(X), dtype=float)
+
+            p10_arr = np.minimum(p10_arr, p50_arr)
+            p90_arr = np.maximum(p90_arr, p50_arr)
+
+            use_conf = (
+                bool(self._meta.get("apply_conformal", False))
+                if apply_conformal is None
+                else bool(apply_conformal)
+            )
+            if use_conf:
+                q_sym = self._meta.get("q_symmetric_widen")
+                if q_sym is not None:
+                    q_sym_f = float(q_sym)
+                    p10_arr = p10_arr - q_sym_f
+                    p90_arr = p90_arr + q_sym_f
+                    p10_arr = np.minimum(p10_arr, p50_arr)
+                    p90_arr = np.maximum(p90_arr, p50_arr)
+
+            if mode == "ratio":
+                e0_arr = np.asarray(e0_list, dtype=float)
+                p10_arr = np.maximum(p10_arr * e0_arr, 1.0)
+                p50_arr = np.maximum(p50_arr * e0_arr, 1.0)
+                p90_arr = np.maximum(p90_arr * e0_arr, 1.0)
+                p10_arr = np.minimum(p10_arr, p50_arr)
+                p90_arr = np.maximum(p90_arr, p50_arr)
+
+            return (
+                [round(float(v), 2) for v in p10_arr],
+                [round(float(v), 2) for v in p50_arr],
+                [round(float(v), 2) for v in p90_arr],
+                "ml",
+                [],
+            )
+
+        # Physics fallback
+        warnings = [self._load_error or "ML model unavailable; using physics model fallback."]
+        p10s, p50s, p90s = [], [], []
+        for ev in evs:
+            p50 = self._nominal_e0(
+                ev, distance_km, gain_m, loss_m, avg_speed_kmh,
+                temperature_c, num_passengers, ac_on, driving_style,
+            )
+            p10s.append(round(p50 * 0.85, 2))
+            p50s.append(round(p50, 2))
+            p90s.append(round(p50 * 1.15, 2))
+        return p10s, p50s, p90s, "physics_fallback", warnings
 
     def predict(
         self,
@@ -98,67 +251,31 @@ class QuantilePredictor:
         driving_style: str = "normal",
         elevation_gain_m: float = 0.0,
         elevation_loss_m: float = 0.0,
+        apply_conformal: Optional[bool] = None,
     ) -> QuantilePrediction:
         """
         Predict p10/p50/p90 Wh/km.  Falls back to physics model if ML is unavailable.
         """
-        style_code = {"calm": 0, "normal": 1, "aggressive": 2}.get(driving_style, 1)
-
-        features = np.array([[
-            ev.battery_capacity_kwh,
-            ev.usable_battery_kwh,
-            ev.kerb_weight_kg,
-            ev.drag_coefficient,
-            ev.frontal_area_m2,
-            ev.motor_power_kw,
-            distance_km,
-            mean_gradient_mpkm,
-            elevation_gain_per_km,
-            elevation_loss_per_km,
-            avg_speed_kmh,
-            highway_fraction,
-            temperature_c,
-            num_passengers,
-            int(ac_on),
-            style_code,
-        ]])
-
-        if self.is_ready:
-            p10 = float(self._models["p10"].predict(features)[0])
-            p50 = float(self._models["p50"].predict(features)[0])
-            p90 = float(self._models["p90"].predict(features)[0])
-            # Enforce ordering (quantile crossing can occur at extremes)
-            p10 = min(p10, p50)
-            p90 = max(p90, p50)
-            return QuantilePrediction(
-                p10_wh_per_km=round(p10, 2),
-                p50_wh_per_km=round(p50, 2),
-                p90_wh_per_km=round(p90, 2),
-                source="ml",
-            )
-
-        # Physics fallback
-        warnings = [self._load_error or "ML model unavailable; using physics model fallback."]
-        res = simulate_energy_simple(
-            ev=ev,
+        p10s, p50s, p90s, source, warnings = self.predict_batch(
+            evs=[ev],
             distance_km=distance_km,
-            elevation_gain_m=elevation_gain_m or elevation_gain_per_km * distance_km,
-            elevation_loss_m=elevation_loss_m or elevation_loss_per_km * distance_km,
+            mean_gradient_mpkm=mean_gradient_mpkm,
+            elevation_gain_per_km=elevation_gain_per_km,
+            elevation_loss_per_km=elevation_loss_per_km,
             avg_speed_kmh=avg_speed_kmh,
+            highway_fraction=highway_fraction,
             temperature_c=temperature_c,
-            driving_style=driving_style,        # type: ignore[arg-type]
             num_passengers=num_passengers,
             ac_on=ac_on,
-            config=_CALIBRATED_CONFIG,
+            driving_style=driving_style,
+            elevation_gain_m=elevation_gain_m,
+            elevation_loss_m=elevation_loss_m,
+            apply_conformal=apply_conformal,
         )
-        p50 = res.total_wh_per_km
-        # Approximate uncertainty band: ±15% around physics estimate
-        p10 = p50 * 0.85
-        p90 = p50 * 1.15
         return QuantilePrediction(
-            p10_wh_per_km=round(p10, 2),
-            p50_wh_per_km=round(p50, 2),
-            p90_wh_per_km=round(p90, 2),
-            source="physics_fallback",
+            p10_wh_per_km=p10s[0],
+            p50_wh_per_km=p50s[0],
+            p90_wh_per_km=p90s[0],
+            source=source,
             warnings=warnings,
         )

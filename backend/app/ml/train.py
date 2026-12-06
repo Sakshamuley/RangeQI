@@ -1,45 +1,36 @@
 """
-Train quantile-regression models on the Monte Carlo dataset.
+Train quantile-regression models on the Monte Carlo dataset (Phase 4).
 
-Architecture (Phase 4 update)
--------------------------------
-Two target modes:
-  ML_TARGET = "energy"  — regress p10/p50/p90 Wh/km directly (original)
-  ML_TARGET = "ratio"   — regress r = e_MC / e_0 where e_0 is the nominal-
-                          parameter physics estimate.  e_0 is also a feature.
+Architecture
+------------
+Two target modes controlled by ML_TARGET ("energy" | "ratio"):
+  - "energy": regress p10/p50/p90 Wh/km directly
+  - "ratio" : regress r = e_MC / e_0 where e_0 is the nominal-parameter
+              physics estimate; e_0 is also included as an input feature.
 
-Three separate HistGradientBoostingRegressor models with pinball (quantile) loss:
-  - p10 model (alpha=0.10) — conservative estimate
-  - p50 model (alpha=0.50) — expected estimate
-  - p90 model (alpha=0.90) — optimistic estimate
+Three HistGradientBoostingRegressor models trained with pinball (quantile) loss:
+  - p10 model (alpha=0.10)
+  - p50 model (alpha=0.50)
+  - p90 model (alpha=0.90)
 
-Cross-validation
-----------------
-GroupKFold(n_splits=4) grouped by ev_name so that no EV appears in both
-train and validation folds.  This tests generalisation to unseen EVs
-(the intended production use case).
+Cross-validation: GroupKFold(n_splits=4) grouped by ev_name so no EV spans
+train and validation folds. Post-hoc quantile ordering enforces p10 <= p50 <= p90.
 
-Conformal Quantile Regression (Phase 4)
-----------------------------------------
-After training, a hold-out EV split (by ev_name) is used to compute
-conformity scores:
-  q_k = max(g_0.1 - r_k, r_k - g_0.9)   (symmetric, two-sided, alpha=0.2)
-  one-sided (conservative, alpha=0.1) : q_k_low = g_0.1 - r_k
+Conformal Quantile Regression (CQR):
+  Hold out a calibration split of EVs, compute symmetric conformity score
+    q_k = max(g_0.1 - y_k, y_k - g_0.9)
+  and use the ceil((K+1)(1-alpha))-th smallest score (alpha=0.20) to widen the
+  [p10, p90] band. Also computes a one-sided conservative bound threshold at
+  alpha=0.10 (upper Wh/km = lower range tail, and lower Wh/km check).
 
-The (K+1)(1-alpha)-th smallest score (ceil) is used to widen the band.
-
-Features (no claimed_range_km)
--------------------------------
-EV physics: battery_capacity_kwh, usable_battery_kwh, kerb_weight_kg,
-            drag_coefficient, frontal_area_m2, motor_power_kw
-Trip:        distance_km, mean_gradient_mpkm, elevation_gain_per_km,
-              elevation_loss_per_km, avg_speed_kmh, highway_fraction,
-              temperature_c, num_passengers, ac_on, driving_style_code
-Ratio mode extra feature: e_0_wh_per_km (nominal physics estimate)
-
-Note: the ML layer is a fast emulator of the physics model trained on
-simulated data.  It does NOT incorporate road-test data.  Accuracy
-against reality is reported in validation_results.json (Phase 4).
+Honest evaluation:
+  benchmark_results.json reports simulated metrics ("simulated") AND road-test
+  metrics ("road test") separately, comparing:
+    1. physics_only
+    2. monte_carlo_band
+    3. ml_energy
+    4. ml_ratio
+    5. ml_conformal
 """
 
 from __future__ import annotations
@@ -49,14 +40,15 @@ import logging
 import math
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Optional
 
 import joblib
 import numpy as np
 import pandas as pd
+import scipy.stats
 from sklearn.ensemble import HistGradientBoostingRegressor
-from sklearn.model_selection import GroupKFold, cross_val_predict
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.model_selection import GroupKFold
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +57,9 @@ MODELS_DIR   = Path(__file__).resolve().parent.parent.parent.parent / "models"
 RESULTS_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "benchmark_results.json"
 
 # -- Target mode ---------------------------------------------------------------
-# "energy": regress Wh/km targets directly (original behaviour)
+# "energy": regress Wh/km targets directly
 # "ratio":  regress r = e_MC / e_0 where e_0 is nominal physics estimate
-ML_TARGET: Literal["energy", "ratio"] = os.getenv("ML_TARGET", "energy")  # type: ignore[assignment]
+ML_TARGET: Literal["energy", "ratio"] = os.getenv("ML_TARGET", "ratio")  # type: ignore[assignment]
 
 FEATURE_COLS = [
     "battery_capacity_kwh", "usable_battery_kwh", "kerb_weight_kg",
@@ -77,7 +69,6 @@ FEATURE_COLS = [
     "temperature_c", "num_passengers", "ac_on", "driving_style_code",
 ]
 
-# Extra feature for ratio mode
 RATIO_EXTRA_FEATURES = ["e0_wh_per_km"]
 
 QUANTILES = {
@@ -86,8 +77,6 @@ QUANTILES = {
     "p90": 0.90,
 }
 
-# Shared hyperparameters — fast but sufficient for the emulator task
-# loss="quantile" uses pinball loss (quantile regression) in sklearn >=1.1
 HGBR_PARAMS = dict(
     loss="quantile",
     max_iter=300,
@@ -99,9 +88,11 @@ HGBR_PARAMS = dict(
 
 # Conformal calibration constants
 CONFORMAL_ALPHA_SYMMETRIC = 0.20   # two-sided: 80% coverage target
-CONFORMAL_ALPHA_ONE_SIDED  = 0.10  # one-sided: conservative lower bound
-# Fraction of unique EVs held out for conformal calibration
-CONFORMAL_HOLDOUT_FRAC = 0.25
+CONFORMAL_ALPHA_ONE_SIDED = 0.10   # one-sided: 90% conservative bound target
+CONFORMAL_HOLDOUT_FRAC = 0.25      # used when EV count < 12
+SIM_CAL_N_EVS = 3                  # conformal calibration EVs when >= 12 EVs
+SIM_TEST_N_EVS = 3                 # held-out simulated test EVs when >= 12 EVs
+RANDOM_SEED = 42
 
 
 def _make_model(alpha: float) -> HistGradientBoostingRegressor:
@@ -111,7 +102,7 @@ def _make_model(alpha: float) -> HistGradientBoostingRegressor:
 def _pinball_loss(y_true: np.ndarray, y_pred: np.ndarray, tau: float) -> float:
     """Mean pinball (quantile) loss for a single quantile."""
     residual = y_true - y_pred
-    return float(np.mean(np.where(residual >= 0, tau * residual, (tau - 1) * residual)))
+    return float(np.mean(np.where(residual >= 0, tau * residual, (tau - 1.0) * residual)))
 
 
 def _enforce_sorted_quantiles(
@@ -127,210 +118,623 @@ def _compute_conformal_scores(
     q10: np.ndarray, q90: np.ndarray, y: np.ndarray
 ) -> np.ndarray:
     """
-    Conformity score (symmetric): max(q10 - y, y - q90).
-    Positive means y is outside the [q10, q90] interval.
+    Symmetric conformity score: q_k = max(g_0.1 - y_k, y_k - g_0.9).
+    Positive means y_k lies outside [g_0.1, g_0.9].
     """
     return np.maximum(q10 - y, y - q90)
 
 
 def _conformal_threshold(scores: np.ndarray, alpha: float) -> float:
     """
-    ceil((K+1)(1-alpha))-th smallest conformity score.
-    Returns the threshold to widen the band by.
+    ceil((K+1)*(1-alpha))-th smallest conformity score (finite-sample guarantee).
     """
     n = len(scores)
+    if n == 0:
+        return 0.0
     idx = math.ceil((n + 1) * (1.0 - alpha)) - 1  # 0-based
-    idx = min(idx, n - 1)
+    idx = min(max(idx, 0), n - 1)
     sorted_scores = np.sort(scores)
     return float(sorted_scores[idx])
 
 
-def train(data_path: Path | None = None, target: str | None = None) -> dict:
+def _wilson_ci(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
+    if n == 0:
+        return (0.0, 1.0)
+    z = scipy.stats.norm.ppf(1.0 - alpha / 2.0)
+    p_hat = k / n
+    denom = 1.0 + z ** 2 / n
+    centre = (p_hat + z ** 2 / (2 * n)) / denom
+    spread = z * math.sqrt(p_hat * (1.0 - p_hat) / n + z ** 2 / (4 * n ** 2)) / denom
+    return (round(max(0.0, centre - spread), 4), round(min(1.0, centre + spread), 4))
+
+
+def _train_single_target(
+    df: pd.DataFrame,
+    mode: Literal["energy", "ratio"],
+    save_artifacts: bool = True,
+    apply_conformal_default: bool = False,
+) -> tuple[dict, dict]:
     """
-    Load training data, train three quantile models (pinball loss),
-    evaluate with GroupKFold CV, compute conformal thresholds,
-    save models, and write benchmark_results.json.
-
-    Returns a dict with CV metrics.
+    Train quantile models for one target mode ("energy" or "ratio").
+    Returns (summary_dict, fitted_bundle_for_eval).
     """
-    csv = data_path or DATA_PATH
-    logger.info("Loading training data from %s …", csv)
-    df = pd.read_csv(csv)
-
-    mode = target or ML_TARGET
-    logger.info("ML_TARGET mode: %s", mode)
-
     missing = [c for c in FEATURE_COLS if c not in df.columns]
     if missing:
         raise ValueError(f"Missing feature columns: {missing}")
 
-    # Build feature matrix
     feature_cols = list(FEATURE_COLS)
     if mode == "ratio":
         if "e0_wh_per_km" not in df.columns:
             raise ValueError(
                 "e0_wh_per_km column required for ratio mode. "
-                "Re-generate training data with the ratio target."
+                "Re-generate training data with data_gen.generate()."
             )
         feature_cols = feature_cols + RATIO_EXTRA_FEATURES
 
-    X = df[feature_cols].values
-    groups = df["ev_name"].values
-    cv = GroupKFold(n_splits=4)
+    unique_evs = sorted(df["ev_name"].unique())
+    rng = np.random.default_rng(RANDOM_SEED)
 
-    results: dict = {
-        "ml_target": mode,
-        "training_rows": len(df),
-        "n_evs": int(df["ev_name"].nunique()),
-        "ev_names": sorted(df["ev_name"].unique().tolist()),
-        "feature_cols": feature_cols,
-        "cv_strategy": "GroupKFold(n_splits=4) by ev_name",
-        "note": (
-            f"ML layer: fast emulator of physics model, target='{mode}'. "
-            "Trained on simulated Monte Carlo data. "
-            "Does NOT incorporate road-test data. "
-            "Accuracy against road tests: see validation_results.json."
-        ),
-        "quantile_models": {},
-        "conformal": {},
-    }
+    if len(unique_evs) >= 12:
+        shuffled = list(rng.permutation(unique_evs))
+        sim_test_evs = set(shuffled[:SIM_TEST_N_EVS])
+        cal_evs = set(shuffled[SIM_TEST_N_EVS:SIM_TEST_N_EVS + SIM_CAL_N_EVS])
+    else:
+        n_cal = max(1, int(len(unique_evs) * CONFORMAL_HOLDOUT_FRAC))
+        cal_evs = set(rng.choice(unique_evs, size=n_cal, replace=False))
+        sim_test_evs = set()
 
+    dev_mask = ~df["ev_name"].isin(sim_test_evs).values
+    train_mask = ~(df["ev_name"].isin(cal_evs | sim_test_evs)).values
+    cal_mask = df["ev_name"].isin(cal_evs).values
+    sim_test_mask = df["ev_name"].isin(sim_test_evs).values
+
+    # Cross-validation on development EVs (excluding held-out simulated test EVs if any)
+    df_dev = df[dev_mask].reset_index(drop=True)
+    X_dev = df_dev[feature_cols].values
+    groups_dev = df_dev["ev_name"].values
+    n_splits = min(4, int(df_dev["ev_name"].nunique()))
+    cv = GroupKFold(n_splits=n_splits)
+
+    X_all = df[feature_cols].values
     models: dict[str, HistGradientBoostingRegressor] = {}
     cv_preds: dict[str, np.ndarray] = {}
-
-    # -- Conformal holdout split (by EV) ---------------------------------------
-    unique_evs = sorted(df["ev_name"].unique())
-    rng = np.random.default_rng(42)
-    n_holdout = max(1, int(len(unique_evs) * CONFORMAL_HOLDOUT_FRAC))
-    holdout_evs = set(rng.choice(unique_evs, size=n_holdout, replace=False))
-    train_mask = ~df["ev_name"].isin(holdout_evs).values
-    holdout_mask = df["ev_name"].isin(holdout_evs).values
-    logger.info(
-        "Conformal holdout: %d EVs held out (%s)",
-        len(holdout_evs), sorted(holdout_evs),
-    )
+    quantile_metrics: dict[str, dict] = {}
 
     for name, alpha in QUANTILES.items():
-        if mode == "energy":
-            target_col = f"{name}_wh_per_km"
-        else:
-            # ratio target: r = e_MC_q / e_0; targets stored in p10/p50/p90_ratio columns
-            target_col = f"{name}_ratio" if f"{name}_ratio" in df.columns else f"{name}_wh_per_km"
-
-        y = df[target_col].values
-        logger.info("Training %s model (alpha=%.2f, target=%s) …", name, alpha, target_col)
+        target_col = f"{name}_ratio" if (mode == "ratio" and f"{name}_ratio" in df.columns) else f"{name}_wh_per_km"
+        y_dev = df_dev[target_col].values
+        y_all = df[target_col].values
 
         model = _make_model(alpha)
-
-        # GroupKFold cross-validation — collect OOF predictions
-        oof_pred = np.zeros_like(y, dtype=float)
+        oof_pred = np.zeros_like(y_dev, dtype=float)
         maes: list[float] = []
-        for train_idx, val_idx in cv.split(X, y, groups):
-            model.fit(X[train_idx], y[train_idx])
-            preds = model.predict(X[val_idx])
-            oof_pred[val_idx] = preds
-            maes.append(float(mean_absolute_error(y[val_idx], preds)))
+        for tr_idx, va_idx in cv.split(X_dev, y_dev, groups_dev):
+            model.fit(X_dev[tr_idx], y_dev[tr_idx])
+            preds = model.predict(X_dev[va_idx])
+            oof_pred[va_idx] = preds
+            if mode == "ratio" and "e0_wh_per_km" in df_dev.columns:
+                e0_va = df_dev["e0_wh_per_km"].values[va_idx]
+                y_va_wh = df_dev[f"{name}_wh_per_km"].values[va_idx]
+                maes.append(float(mean_absolute_error(y_va_wh, preds * e0_va)))
+            else:
+                maes.append(float(mean_absolute_error(y_dev[va_idx], preds)))
 
-        cv_mae = float(np.mean(maes))
-        pinball = _pinball_loss(y, oof_pred, alpha)
-        logger.info("  %s CV MAE = %.3f Wh/km, pinball = %.4f", name, cv_mae, pinball)
-
-        # Final model trained on TRAIN split (excluding conformal holdout)
-        model.fit(X[train_mask], y[train_mask])
+        # Fit final model on train_mask (excludes conformal cal + held-out test EVs)
+        model.fit(X_all[train_mask], y_all[train_mask])
         models[name] = model
         cv_preds[name] = oof_pred
 
-        results["quantile_models"][name] = {
+        if mode == "ratio" and "e0_wh_per_km" in df_dev.columns:
+            e0_dev = df_dev["e0_wh_per_km"].values
+            y_dev_wh = df_dev[f"{name}_wh_per_km"].values
+            pinball_wh = _pinball_loss(y_dev_wh, oof_pred * e0_dev, alpha)
+        else:
+            pinball_wh = _pinball_loss(y_dev, oof_pred, alpha)
+
+        quantile_metrics[name] = {
             "alpha": alpha,
             "target": target_col,
-            "cv_mae_wh_per_km": round(cv_mae, 4),
+            "cv_mae_wh_per_km": round(float(np.mean(maes)), 4),
             "cv_mae_folds": [round(m, 4) for m in maes],
-            "pinball_loss": round(pinball, 5),
+            "pinball_loss_target": round(_pinball_loss(y_dev, oof_pred, alpha), 6),
+            "pinball_loss": round(pinball_wh, 5),
         }
 
-    # -- Full-fit p50 metrics (R², RMSE) on OOF predictions -------------------
-    if mode == "energy":
-        y50 = df["p50_wh_per_km"].values
+    # Convert OOF median predictions to Wh/km for uniform comparison
+    p10_oof, p50_oof, p90_oof = _enforce_sorted_quantiles(
+        cv_preds["p10"], cv_preds["p50"], cv_preds["p90"]
+    )
+    if mode == "ratio" and "e0_wh_per_km" in df_dev.columns:
+        e0_dev = df_dev["e0_wh_per_km"].values
+        p50_oof_wh = p50_oof * e0_dev
+        y50_dev_wh = df_dev["p50_wh_per_km"].values
     else:
-        y50_col = "p50_ratio" if "p50_ratio" in df.columns else "p50_wh_per_km"
-        y50 = df[y50_col].values
+        p50_oof_wh = p50_oof
+        y50_dev_wh = df_dev["p50_wh_per_km"].values
 
-    p50_oof = cv_preds["p50"]
-    p10_oof = cv_preds["p10"]
-    p90_oof = cv_preds["p90"]
-    p10_oof, p50_oof, p90_oof = _enforce_sorted_quantiles(p10_oof, p50_oof, p90_oof)
-
-    results["p50_metrics_simulated"] = {
+    p50_metrics_sim = {
         "label": "simulated",
-        "mae": round(float(mean_absolute_error(y50, p50_oof)), 4),
-        "rmse": round(float(np.sqrt(mean_squared_error(y50, p50_oof))), 4),
-        "r2": round(float(r2_score(y50, p50_oof)), 4),
+        "scope": "GroupKFold OOF on development EVs",
+        "n_rows": int(len(df_dev)),
+        "n_evs": int(df_dev["ev_name"].nunique()),
+        "mae": round(float(mean_absolute_error(y50_dev_wh, p50_oof_wh)), 4),
+        "rmse": round(float(np.sqrt(mean_squared_error(y50_dev_wh, p50_oof_wh))), 4),
+        "r2": round(float(r2_score(y50_dev_wh, p50_oof_wh)), 4),
     }
 
-    # -- Conformal scores on holdout set ---------------------------------------
-    if holdout_mask.any():
-        X_h = X[holdout_mask]
-        if mode == "energy":
-            y_h50 = df["p50_wh_per_km"].values[holdout_mask]
+    # -- Conformal calibration on cal_evs --------------------------------------
+    conformal_info: dict = {"note": "Insufficient EVs for conformal split."}
+    q_sym = 0.0
+    q_one_sided_lower = 0.0
+    q_one_sided_upper = 0.0
+
+    if cal_mask.any():
+        X_c = X_all[cal_mask]
+        if mode == "ratio":
+            y_col = "mc_sample_ratio" if "mc_sample_ratio" in df.columns else "p50_ratio"
         else:
-            y_h50 = df["p50_ratio" if "p50_ratio" in df.columns else "p50_wh_per_km"].values[holdout_mask]
+            y_col = "mc_sample_wh_per_km" if "mc_sample_wh_per_km" in df.columns else "p50_wh_per_km"
+        y_c = df[y_col].values[cal_mask]
 
-        q10_h = models["p10"].predict(X_h)
-        q90_h = models["p90"].predict(X_h)
-        q10_h, _, q90_h = _enforce_sorted_quantiles(q10_h, models["p50"].predict(X_h), q90_h)
+        q10_c, q50_c, q90_c = _enforce_sorted_quantiles(
+            models["p10"].predict(X_c),
+            models["p50"].predict(X_c),
+            models["p90"].predict(X_c),
+        )
 
-        sym_scores = _compute_conformal_scores(q10_h, q90_h, y_h50)
-        low_scores  = q10_h - y_h50   # one-sided: how far p10 is above actual
+        sym_scores = _compute_conformal_scores(q10_c, q90_c, y_c)
+        # Lower Wh/km tail check + upper Wh/km conservative bound (low range bound)
+        low_scores = q10_c - y_c
+        high_scores = y_c - q90_c
 
-        q_sym  = _conformal_threshold(sym_scores, CONFORMAL_ALPHA_SYMMETRIC)
-        q_low  = _conformal_threshold(low_scores, CONFORMAL_ALPHA_ONE_SIDED)
+        q_sym = _conformal_threshold(sym_scores, CONFORMAL_ALPHA_SYMMETRIC)
+        q_one_sided_lower = _conformal_threshold(low_scores, CONFORMAL_ALPHA_ONE_SIDED)
+        q_one_sided_upper = _conformal_threshold(high_scores, CONFORMAL_ALPHA_ONE_SIDED)
 
-        # Band coverage on holdout (pre-conformal)
-        in_band_h = ((y_h50 >= q10_h) & (y_h50 <= q90_h)).sum()
-        coverage_h = float(in_band_h) / len(y_h50)
-
-        results["conformal"] = {
-            "holdout_evs": sorted(holdout_evs),
-            "n_holdout": int(holdout_mask.sum()),
+        pre_cov_cal = float(np.mean((y_c >= q10_c) & (y_c <= q90_c)))
+        conformal_info = {
+            "label": "simulated",
+            "calibration_evs": sorted(cal_evs),
+            "n_calibration_rows": int(cal_mask.sum()),
+            "target_col_used": y_col,
             "alpha_symmetric": CONFORMAL_ALPHA_SYMMETRIC,
             "alpha_one_sided": CONFORMAL_ALPHA_ONE_SIDED,
-            "q_symmetric_widen": round(q_sym, 4),
-            "q_one_sided_lower": round(q_low, 4),
-            "pre_conformal_coverage_holdout": round(coverage_h, 4),
+            "q_symmetric_widen": round(q_sym, 5),
+            "q_one_sided_lower": round(q_one_sided_lower, 5),
+            "q_one_sided_upper": round(q_one_sided_upper, 5),
+            "pre_conformal_coverage_cal": round(pre_cov_cal, 4),
             "note": (
-                "q_symmetric_widen: add/subtract from p10/p90 to achieve ~80% coverage. "
-                "q_one_sided_lower: subtract from p10 for conservative lower bound (90% coverage). "
-                "These are computed on the conformal holdout EVs."
+                "Symmetric threshold widens [p10, p90] to achieve finite-sample 80% coverage "
+                "(alpha=0.2). One-sided upper threshold widens p90 Wh/km (90% conservative range bound, alpha=0.1)."
             ),
         }
-        logger.info(
-            "Conformal: q_sym=%.4f, q_low=%.4f, pre-conformal coverage=%.1f%%",
-            q_sym, q_low, 100 * coverage_h,
+
+    # -- Held-out simulated EV band coverage -----------------------------------
+    sim_holdout: dict = {"label": "simulated"}
+    eval_mask = sim_test_mask if sim_test_mask.any() else cal_mask
+    eval_evs = sorted(sim_test_evs) if sim_test_mask.any() else sorted(cal_evs)
+    if eval_mask.any():
+        X_t = X_all[eval_mask]
+        q10_t, q50_t, q90_t = _enforce_sorted_quantiles(
+            models["p10"].predict(X_t),
+            models["p50"].predict(X_t),
+            models["p90"].predict(X_t),
         )
-    else:
-        results["conformal"] = {"note": "No holdout EVs — insufficient EVs for conformal split."}
+        q10_conf, q90_conf = q10_t - q_sym, q90_t + q_sym
+        q10_conf = np.minimum(q10_conf, q50_t)
+        q90_conf = np.maximum(q90_conf, q50_t)
+        q90_one_sided = np.maximum(q90_t + q_one_sided_upper, q50_t)
 
-    # -- Save models -----------------------------------------------------------
-    MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(models, MODELS_DIR / "quantile_models.joblib")
-    # Backward compat
-    joblib.dump(models["p50"], MODELS_DIR / "best_model.joblib")
-    # Save conformal thresholds alongside models
-    conformal_data = {
+        if mode == "ratio" and "e0_wh_per_km" in df.columns:
+            e0_t = df["e0_wh_per_km"].values[eval_mask]
+            q10_wh, q50_wh, q90_wh = q10_t * e0_t, q50_t * e0_t, q90_t * e0_t
+            q10_conf_wh, q90_conf_wh = q10_conf * e0_t, q90_conf * e0_t
+            q90_1s_wh = q90_one_sided * e0_t
+        else:
+            q10_wh, q50_wh, q90_wh = q10_t, q50_t, q90_t
+            q10_conf_wh, q90_conf_wh = q10_conf, q90_conf
+            q90_1s_wh = q90_one_sided
+
+        y_real_col = "mc_sample_wh_per_km" if "mc_sample_wh_per_km" in df.columns else "p50_wh_per_km"
+        y_t_wh = df[y_real_col].values[eval_mask]
+        y_t_p50_wh = df["p50_wh_per_km"].values[eval_mask]
+
+        pre_in = (y_t_wh >= q10_wh) & (y_t_wh <= q90_wh)
+        post_in = (y_t_wh >= q10_conf_wh) & (y_t_wh <= q90_conf_wh)
+        one_sided_ok = y_t_wh <= q90_1s_wh
+
+        sim_holdout = {
+            "label": "simulated",
+            "held_out_evs": eval_evs,
+            "n_rows": int(eval_mask.sum()),
+            "target_evaluated": y_real_col,
+            "median_mae_wh_per_km": round(float(mean_absolute_error(y_t_p50_wh, q50_wh)), 4),
+            "median_rmse_wh_per_km": round(float(np.sqrt(mean_squared_error(y_t_p50_wh, q50_wh))), 4),
+            "median_r2": round(float(r2_score(y_t_p50_wh, q50_wh)), 4),
+            "pre_conformal_coverage": round(float(np.mean(pre_in)), 4),
+            "pre_conformal_mean_width_wh_per_km": round(float(np.mean(q90_wh - q10_wh)), 3),
+            "post_conformal_coverage": round(float(np.mean(post_in)), 4),
+            "post_conformal_mean_width_wh_per_km": round(float(np.mean(q90_conf_wh - q10_conf_wh)), 3),
+            "post_conformal_one_sided_conservative_coverage": round(float(np.mean(one_sided_ok)), 4),
+        }
+
+    if save_artifacts:
+        MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        joblib.dump(models, MODELS_DIR / "quantile_models.joblib")
+        joblib.dump(models["p50"], MODELS_DIR / "best_model.joblib")
+        conformal_data = {
+            "ml_target": mode,
+            "apply_conformal": apply_conformal_default,
+            "q_symmetric_widen": conformal_info.get("q_symmetric_widen", 0.0),
+            "q_one_sided_lower": conformal_info.get("q_one_sided_lower", 0.0),
+            "q_one_sided_upper": conformal_info.get("q_one_sided_upper", 0.0),
+            "alpha_symmetric": CONFORMAL_ALPHA_SYMMETRIC,
+            "alpha_one_sided": CONFORMAL_ALPHA_ONE_SIDED,
+        }
+        with open(MODELS_DIR / "conformal_thresholds.json", "w", encoding="utf-8") as fh:
+            json.dump(conformal_data, fh, indent=2)
+
+    summary = {
         "ml_target": mode,
-        "q_symmetric_widen": results["conformal"].get("q_symmetric_widen"),
-        "q_one_sided_lower": results["conformal"].get("q_one_sided_lower"),
-        "alpha_symmetric": CONFORMAL_ALPHA_SYMMETRIC,
-        "alpha_one_sided": CONFORMAL_ALPHA_ONE_SIDED,
+        "training_rows": len(df),
+        "n_evs": int(df["ev_name"].nunique()),
+        "ev_names": unique_evs,
+        "feature_cols": feature_cols,
+        "cv_strategy": f"GroupKFold(n_splits={n_splits}) by ev_name",
+        "quantile_models": quantile_metrics,
+        "p50_metrics_simulated": p50_metrics_sim,
+        "conformal": conformal_info,
+        "band_coverage_simulated": sim_holdout,
     }
-    with open(MODELS_DIR / "conformal_thresholds.json", "w", encoding="utf-8") as fh:
-        json.dump(conformal_data, fh, indent=2)
-    logger.info("Models and conformal thresholds saved to %s", MODELS_DIR)
+    bundle = {
+        "models": models,
+        "mode": mode,
+        "q_sym": q_sym,
+        "q_one_sided_upper": q_one_sided_upper,
+    }
+    return summary, bundle
 
-    # Write benchmark results
+
+def _predict_ml_road_case(
+    bundle: dict,
+    ev_name: str,
+    apply_conformal: bool = False,
+) -> tuple[float, float, float, float]:
+    """
+    Evaluate an ML bundle on a validation road-test case using the exact
+    50% city (35 km/h) + 50% highway (80 km/h) Autocar scenario, matching
+    validation._predict_wh_per_km.
+    Returns (p10_wh_per_km, p50_wh_per_km, p90_wh_per_km, one_sided_p90_wh).
+    """
+    from app.simulator import EVSpecs, simulate_energy_simple
+    from app.validation import EV_SPECS, SCENARIO, load_calibrated_config
+
+    cfg = load_calibrated_config()
+    spec = EV_SPECS[ev_name]
+    ev = EVSpecs(**spec)
+    models = bundle["models"]
+    mode = bundle["mode"]
+    q_sym = float(bundle["q_sym"])
+    q_upper = float(bundle["q_one_sided_upper"])
+
+    leg_preds = []
+    for spd, hw_frac in [
+        (SCENARIO["city_speed_kmh"], 0.0),
+        (SCENARIO["highway_speed_kmh"], 1.0),
+    ]:
+        e0 = float(simulate_energy_simple(
+            ev=ev,
+            distance_km=SCENARIO["distance_per_leg_km"],
+            elevation_gain_m=0.0,
+            elevation_loss_m=0.0,
+            avg_speed_kmh=spd,
+            temperature_c=SCENARIO["temperature_c"],
+            driving_style="normal",
+            num_passengers=SCENARIO["num_passengers"],
+            ac_on=SCENARIO["ac_on"],
+            config=cfg,
+        ).total_wh_per_km)
+
+        row = [
+            ev.battery_capacity_kwh,
+            ev.usable_battery_kwh,
+            ev.kerb_weight_kg,
+            ev.drag_coefficient,
+            ev.frontal_area_m2,
+            ev.motor_power_kw,
+            SCENARIO["distance_per_leg_km"],
+            0.0, 0.0, 0.0,
+            spd,
+            hw_frac,
+            SCENARIO["temperature_c"],
+            SCENARIO["num_passengers"],
+            int(SCENARIO["ac_on"]),
+            1,  # normal driving_style_code
+        ]
+        if mode == "ratio":
+            row.append(e0)
+        X = np.asarray([row], dtype=float)
+
+        p10 = float(models["p10"].predict(X)[0])
+        p50 = float(models["p50"].predict(X)[0])
+        p90 = float(models["p90"].predict(X)[0])
+        p10 = min(p10, p50)
+        p90 = max(p90, p50)
+
+        p90_1s = max(p90 + q_upper, p50)
+        if apply_conformal:
+            p10 = min(p10 - q_sym, p50)
+            p90 = max(p90 + q_sym, p50)
+
+        if mode == "ratio":
+            p10 = max(p10 * e0, 1.0)
+            p50 = max(p50 * e0, 1.0)
+            p90 = max(p90 * e0, 1.0)
+            p90_1s = max(p90_1s * e0, 1.0)
+            p10 = min(p10, p50)
+            p90 = max(p90, p50)
+
+        leg_preds.append((p10, p50, p90, p90_1s))
+
+    w_c = SCENARIO["city_fraction"]
+    w_h = 1.0 - w_c
+    return tuple(w_c * leg_preds[0][j] + w_h * leg_preds[1][j] for j in range(4))  # type: ignore[return-value]
+
+
+def _road_test_metrics(
+    cases: list[dict],
+    preds_p50: list[float],
+    bands: list[tuple[float, float]] | None = None,
+    one_sided_uppers: list[float] | None = None,
+) -> dict:
+    meas = np.array([c["measured_wh_per_km"] for c in cases], dtype=float)
+    pred = np.array(preds_p50, dtype=float)
+    abs_err = np.abs(pred - meas)
+    pct_err = abs_err / meas * 100.0
+    rho, pval = scipy.stats.spearmanr(pred, meas)
+
+    out: dict = {
+        "label": "road test",
+        "n": len(cases),
+        "mae_wh_per_km": round(float(np.mean(abs_err)), 3),
+        "mape_pct": round(float(np.mean(pct_err)), 3),
+        "rmse_wh_per_km": round(float(np.sqrt(np.mean((pred - meas) ** 2))), 3),
+        "spearman_rho": round(float(rho), 4),
+        "spearman_p_value": round(float(pval), 6),
+    }
+    if bands is not None:
+        in_band = [lo <= m <= hi for (lo, hi), m in zip(bands, meas)]
+        widths = [hi - lo for lo, hi in bands]
+        k = int(sum(in_band))
+        ci_lo, ci_hi = _wilson_ci(k, len(cases))
+        out["n_inside_band"] = k
+        out["coverage"] = round(k / len(cases), 4)
+        out["wilson_ci_95_lower"] = ci_lo
+        out["wilson_ci_95_upper"] = ci_hi
+        out["mean_band_width_wh_per_km"] = round(float(np.mean(widths)), 3)
+    if one_sided_uppers is not None:
+        k1 = int(sum(m <= u for m, u in zip(meas, one_sided_uppers)))
+        out["one_sided_conservative_coverage"] = round(k1 / len(cases), 4)
+    return out
+
+
+def _evaluate_road_test_suite(
+    bundle_energy: Optional[dict],
+    bundle_ratio: Optional[dict],
+) -> dict:
+    """
+    Compare physics only, Monte Carlo band, energy-target model, ratio-target
+    model, and conformal model on the 16 Autocar road-test cases.
+    """
+    from app.validation import (
+        MC_BAND_N,
+        MC_BAND_SEED,
+        _band_coverage_mc,
+        _load_validation_cases,
+        _predict_wh_per_km,
+        load_calibrated_config,
+    )
+
+    cases = _load_validation_cases()
+    cfg = load_calibrated_config()
+
+    # 1. Physics only
+    phys_preds = [_predict_wh_per_km(c["ev_name"], cfg) for c in cases]
+    phys_res = _road_test_metrics(cases, phys_preds)
+
+    # 2. Monte Carlo band (1,000 draws, seeded)
+    mc_cov = _band_coverage_mc(cases, n_draws=MC_BAND_N, seed=MC_BAND_SEED)
+    mc_preds = [d["mc_p50_wh_per_km"] for d in mc_cov["details"]]
+    mc_bands = [(d["mc_p10_wh_per_km"], d["mc_p90_wh_per_km"]) for d in mc_cov["details"]]
+    mc_res = _road_test_metrics(cases, mc_preds, mc_bands)
+
+    comparison: dict = {
+        "label": "road test",
+        "n_cases": len(cases),
+        "physics_only": phys_res,
+        "monte_carlo_band": mc_res,
+    }
+
+    # 3. Energy-target ML
+    if bundle_energy is not None:
+        e_rows = [_predict_ml_road_case(bundle_energy, c["ev_name"], apply_conformal=False) for c in cases]
+        comparison["ml_energy"] = _road_test_metrics(
+            cases,
+            [r[1] for r in e_rows],
+            [(r[0], r[2]) for r in e_rows],
+        )
+
+    # 4. Ratio-target ML
+    if bundle_ratio is not None:
+        r_rows = [_predict_ml_road_case(bundle_ratio, c["ev_name"], apply_conformal=False) for c in cases]
+        comparison["ml_ratio"] = _road_test_metrics(
+            cases,
+            [r[1] for r in r_rows],
+            [(r[0], r[2]) for r in r_rows],
+        )
+
+        # 5. Conformal ML (applied to ratio if better/equal else energy)
+        use_bundle = bundle_ratio
+        if bundle_energy is not None and comparison["ml_energy"]["mae_wh_per_km"] < comparison["ml_ratio"]["mae_wh_per_km"]:
+            use_bundle = bundle_energy
+        c_rows = [_predict_ml_road_case(use_bundle, c["ev_name"], apply_conformal=True) for c in cases]
+        c_res = _road_test_metrics(
+            cases,
+            [r[1] for r in c_rows],
+            [(r[0], r[2]) for r in c_rows],
+            one_sided_uppers=[r[3] for r in c_rows],
+        )
+        c_res["base_target"] = use_bundle["mode"]
+        comparison["ml_conformal"] = c_res
+
+    return comparison
+
+
+def _select_simplest_method(comparison: dict) -> tuple[str, str, str]:
+    """
+    Select the simplest method whose coverage and error on road tests are not worse.
+    Simplicity order: physics_only -> monte_carlo_band -> ml_energy -> ml_ratio -> ml_conformal.
+    Since RangeIQ requires uncertainty bands, candidate band methods start at monte_carlo_band.
+    Returns (selected_method, recommended_ml_target, rationale).
+    """
+    mc = comparison.get("monte_carlo_band", {})
+    e = comparison.get("ml_energy", {})
+    r = comparison.get("ml_ratio", {})
+    c = comparison.get("ml_conformal", {})
+
+    mc_cov = mc.get("coverage", 0.0)
+    mc_mae = mc.get("mae_wh_per_km", 999.0)
+
+    # Check if any ML model matches/beats MC without worse coverage AND error
+    candidates = [("ml_energy", e), ("ml_ratio", r), ("ml_conformal", c)]
+    best_ml = None
+    for name, m in candidates:
+        if not m:
+            continue
+        if m.get("coverage", 0.0) >= mc_cov and m.get("mae_wh_per_km", 999.0) <= mc_mae:
+            best_ml = (name, m)
+            break
+
+    # Runtime emulator target choice among ML models (always prefer ratio if not worse than energy)
+    rec_target = "energy"
+    if r and e and r.get("mae_wh_per_km", 999.0) <= e.get("mae_wh_per_km", 999.0) and r.get("coverage", 0.0) >= e.get("coverage", 0.0):
+        rec_target = "ratio"
+
+    if best_ml is None:
+        return (
+            "monte_carlo_band",
+            rec_target,
+            (
+                f"Monte Carlo band wins on simplicity and accuracy on road tests "
+                f"(MAE={mc_mae:.2f} Wh/km, coverage={100*mc_cov:.1f}% vs "
+                f"ml_energy MAE={e.get('mae_wh_per_km', 'n/a')} Wh/km / cov={100*e.get('coverage', 0):.1f}%, "
+                f"ml_ratio MAE={r.get('mae_wh_per_km', 'n/a')} Wh/km / cov={100*r.get('coverage', 0):.1f}%). "
+                f"The ML layer acts purely as a fast runtime emulator of Monte Carlo; "
+                f"direct Monte Carlo sets the gold-standard band."
+            ),
+        )
+
+    sel_name, sel_m = best_ml
+    if sel_name == "ml_ratio":
+        rec_target = "ratio"
+    elif sel_name == "ml_conformal":
+        rec_target = sel_m.get("base_target", rec_target)
+    return (
+        sel_name,
+        rec_target,
+        (
+            f"{sel_name} selected (road-test MAE={sel_m['mae_wh_per_km']:.2f} Wh/km, "
+            f"coverage={100*sel_m['coverage']:.1f}% vs Monte Carlo MAE={mc_mae:.2f} Wh/km, "
+            f"coverage={100*mc_cov:.1f}%)."
+        ),
+    )
+
+
+def train(
+    data_path: Path | None = None,
+    target: str | None = None,
+    evaluate_road_tests: bool | None = None,
+) -> dict:
+    """
+    Load training data, train quantile models (pinball loss), compute conformal
+    thresholds, save models, and write benchmark_results.json.
+
+    When called on the default real training_data.csv (data_path is None),
+    evaluates BOTH ML_TARGET = "energy" and "ratio", compares all five methods
+    on the road-test cases, keeps the winning configuration on disk, and writes
+    the full simulated + road-test benchmark to benchmark_results.json.
+    """
+    csv_path = data_path or DATA_PATH
+    logger.info("Loading training data from %s ...", csv_path)
+    df = pd.read_csv(csv_path)
+
+    run_full = evaluate_road_tests if evaluate_road_tests is not None else (data_path is None and "e0_wh_per_km" in df.columns)
+
+    if not run_full or target is not None:
+        if target is not None:
+            mode: Literal["energy", "ratio"] = target  # type: ignore[assignment]
+        elif "e0_wh_per_km" not in df.columns:
+            mode = "energy"
+        else:
+            mode = ML_TARGET
+        summary, bundle = _train_single_target(df, mode=mode, save_artifacts=True)
+        results: dict = {
+            **summary,
+            "note": (
+                f"ML layer: fast emulator of physics model, target='{mode}'. "
+                "Trained on simulated Monte Carlo data. "
+                "Does NOT incorporate road-test data."
+            ),
+        }
+        if run_full:
+            b_e = bundle if mode == "energy" else None
+            b_r = bundle if mode == "ratio" else None
+            results["road_test_comparison"] = _evaluate_road_test_suite(b_e, b_r)
+    else:
+        # Evaluate BOTH energy and ratio targets + compare all 5 methods on road tests
+        summary_e, bundle_e = _train_single_target(df, mode="energy", save_artifacts=False)
+        summary_r, bundle_r = _train_single_target(df, mode="ratio", save_artifacts=False)
+        road_cmp = _evaluate_road_test_suite(bundle_e, bundle_r)
+        selected_method, rec_target, rationale = _select_simplest_method(road_cmp)
+        apply_conf = selected_method == "ml_conformal"
+
+        # Save the selected ML emulator target (energy vs ratio) cleanly on disk
+        primary_summary, _ = _train_single_target(
+            df,
+            mode=rec_target,  # type: ignore[arg-type]
+            save_artifacts=True,
+            apply_conformal_default=apply_conf,
+        )
+        results = {
+            **primary_summary,
+            "selected_method": selected_method,
+            "selected_ml_emulator_target": rec_target,
+            "selection_rationale": rationale,
+            "simulated_comparison": {
+                "label": "simulated",
+                "energy": {
+                    "p50_metrics_simulated": summary_e["p50_metrics_simulated"],
+                    "quantile_models": summary_e["quantile_models"],
+                    "band_coverage_simulated": summary_e["band_coverage_simulated"],
+                    "conformal": summary_e["conformal"],
+                },
+                "ratio": {
+                    "p50_metrics_simulated": summary_r["p50_metrics_simulated"],
+                    "quantile_models": summary_r["quantile_models"],
+                    "band_coverage_simulated": summary_r["band_coverage_simulated"],
+                    "conformal": summary_r["conformal"],
+                },
+            },
+            "road_test_comparison": road_cmp,
+            "note": (
+                "Simulated metrics are labelled 'simulated' (GroupKFold + held-out EVs). "
+                "Road-test metrics are labelled 'road test' (16 Autocar India cases). "
+                + rationale
+            ),
+        }
+
     RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(RESULTS_PATH, "w", encoding="utf-8") as fh:
         json.dump(results, fh, indent=2)
     logger.info("Benchmark results written to %s", RESULTS_PATH)
-
     return results
