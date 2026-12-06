@@ -838,30 +838,51 @@ def _wilson_ci(k: int, n: int, alpha: float = 0.05) -> tuple[float, float]:
 
 # -- Phase 3: Band coverage ---------------------------------------------------
 
-def _band_coverage_mc(
+def _compute_mc_coverage_from_centres(
     cases: list[dict],
+    centres_by_ev: dict[str, tuple[float, float]] | None = None,
     n_draws: int = MC_BAND_N,
     seed: int = MC_BAND_SEED,
+    note: str | None = None,
 ) -> dict:
     """
-    For each case, draw n_draws configs from _sample_config and run the
-    physics model to get a distribution of Wh/km.  Compute p10/p50/p90.
-    Coverage = fraction of measured values inside [p10, p90].
-
-    Returns coverage, Wilson CI, mean band width, per-case details.
+    Shared helper: draw n_draws parameter sets per case from uncertain-parameter
+    distributions (optionally shifted to fold-specific (p_aux_kw, eta_regen)
+    centres for LOO evaluation) and report [p10, p90] coverage + Wilson 95% CI.
     """
-    from app.ml.data_gen import _sample_config as _sample_cfg  # noqa: PLC0415
+    from app.ml.data_gen import (  # noqa: PLC0415
+        CALIB_ETA_STD,
+        CALIB_P_AUX_STD,
+        _sample_config as _sample_cfg,
+    )
 
     rng = np.random.default_rng(seed)
     details: list[dict] = []
     inside = 0
 
     for c in cases:
+        ev_name = c["ev_name"]
         wh_samples: list[float] = []
+        fold_centre = centres_by_ev.get(ev_name) if centres_by_ev else None
+
         for _ in range(n_draws):
             cfg = _sample_cfg(rng)
-            pred = _predict_wh_per_km(c["ev_name"], cfg)
-            wh_samples.append(pred)
+            if fold_centre is not None:
+                p_ctr, e_ctr = fold_centre
+                p_draw = float(np.clip(rng.normal(p_ctr, CALIB_P_AUX_STD), 0.05, 3.0))
+                e_draw = float(np.clip(rng.normal(e_ctr, CALIB_ETA_STD), 0.05, 0.95))
+                cfg = PhysicsConfig(
+                    crr=cfg.crr,
+                    eta_drive=cfg.eta_drive,
+                    eta_regen=e_draw,
+                    p_aux_kw=p_draw,
+                    v_wind_mps=cfg.v_wind_mps,
+                    hvac_base_kw=cfg.hvac_base_kw,
+                    hvac_heat_coef_kw_per_c=cfg.hvac_heat_coef_kw_per_c,
+                    hvac_cool_coef_kw_per_c=cfg.hvac_cool_coef_kw_per_c,
+                )
+            wh_samples.append(_predict_wh_per_km(ev_name, cfg))
+
         arr = np.array(wh_samples)
         p10 = float(np.percentile(arr, 10))
         p50 = float(np.percentile(arr, 50))
@@ -871,7 +892,7 @@ def _band_coverage_mc(
         if in_band:
             inside += 1
         details.append({
-            "ev_name": c["ev_name"],
+            "ev_name": ev_name,
             "measured_wh_per_km": round(meas, 3),
             "mc_p10_wh_per_km": round(p10, 3),
             "mc_p50_wh_per_km": round(p50, 3),
@@ -882,7 +903,7 @@ def _band_coverage_mc(
 
     n = len(cases)
     lo, hi = _wilson_ci(inside, n)
-    mean_width = float(np.mean([d["band_width_wh_per_km"] for d in details]))
+    mean_width = float(np.mean([d["band_width_wh_per_km"] for d in details])) if details else 0.0
     logger.info(
         "MC band coverage: %d / %d = %.1f%% (Wilson 95%% CI [%.1f%%, %.1f%%])",
         inside, n, 100 * inside / max(n, 1), 100 * lo, 100 * hi,
@@ -896,12 +917,50 @@ def _band_coverage_mc(
         "mean_band_width_wh_per_km": round(mean_width, 3),
         "n_draws": n_draws,
         "seed": seed,
-        "note": (
+        "note": note or (
             "Band reflects assumed parameter uncertainty (bootstrap-derived sigmas). "
             "Coverage on road tests is the real check."
         ),
         "details": details,
     }
+
+
+def _band_coverage_mc(
+    cases: list[dict],
+    n_draws: int = MC_BAND_N,
+    seed: int = MC_BAND_SEED,
+) -> dict:
+    """
+    For each case, draw n_draws configs from _sample_config and run the
+    physics model to get a distribution of Wh/km. Compute [p10, p90] coverage.
+    """
+    return _compute_mc_coverage_from_centres(cases, centres_by_ev=None, n_draws=n_draws, seed=seed)
+
+
+def _band_coverage_mc_loo(
+    cases: list[dict],
+    loo_entries: list[dict],
+    n_draws: int = MC_BAND_N,
+    seed: int = MC_BAND_SEED,
+) -> dict:
+    """
+    Out-of-sample LOO Monte Carlo band coverage: for each held-out case,
+    sample parameter draws around that fold's LOO-fitted (p_aux_kw, eta_regen).
+    """
+    centres = {
+        e["ev_name"]: (float(e["loo_p_aux_kw"]), float(e["loo_eta_regen"]))
+        for e in loo_entries
+    }
+    return _compute_mc_coverage_from_centres(
+        cases,
+        centres_by_ev=centres,
+        n_draws=n_draws,
+        seed=seed,
+        note=(
+            "Out-of-sample LOO MC coverage (fold centres refitted on other 15 cases). "
+            "Band reflects assumed parameter uncertainty; coverage on road tests is the real check."
+        ),
+    )
 
 
 def _band_coverage_ml(cases: list[dict]) -> dict:
@@ -939,25 +998,37 @@ def _band_coverage_ml(cases: list[dict]) -> dict:
         from app.simulator import EVSpecs as _EVSpecs  # noqa: PLC0415
         ev = _EVSpecs(**specs)
         try:
-            ml_pred = predictor.predict(
+            city_pred = predictor.predict(
                 ev=ev,
                 distance_km=SCENARIO["distance_per_leg_km"],
                 mean_gradient_mpkm=0.0,
                 elevation_gain_per_km=0.0,
                 elevation_loss_per_km=0.0,
-                avg_speed_kmh=(
-                    SCENARIO["city_fraction"] * SCENARIO["city_speed_kmh"]
-                    + (1 - SCENARIO["city_fraction"]) * SCENARIO["highway_speed_kmh"]
-                ),
-                highway_fraction=1.0 - SCENARIO["city_fraction"],
+                avg_speed_kmh=SCENARIO["city_speed_kmh"],
+                highway_fraction=0.0,
                 temperature_c=SCENARIO["temperature_c"],
                 num_passengers=SCENARIO["num_passengers"],
                 ac_on=SCENARIO["ac_on"],
                 driving_style="normal",
             )
-            p10 = ml_pred.p10_wh_per_km
-            p50 = ml_pred.p50_wh_per_km
-            p90 = ml_pred.p90_wh_per_km
+            hw_pred = predictor.predict(
+                ev=ev,
+                distance_km=SCENARIO["distance_per_leg_km"],
+                mean_gradient_mpkm=0.0,
+                elevation_gain_per_km=0.0,
+                elevation_loss_per_km=0.0,
+                avg_speed_kmh=SCENARIO["highway_speed_kmh"],
+                highway_fraction=1.0,
+                temperature_c=SCENARIO["temperature_c"],
+                num_passengers=SCENARIO["num_passengers"],
+                ac_on=SCENARIO["ac_on"],
+                driving_style="normal",
+            )
+            w_c = SCENARIO["city_fraction"]
+            w_h = 1.0 - w_c
+            p10 = w_c * city_pred.p10_wh_per_km + w_h * hw_pred.p10_wh_per_km
+            p50 = w_c * city_pred.p50_wh_per_km + w_h * hw_pred.p50_wh_per_km
+            p90 = w_c * city_pred.p90_wh_per_km + w_h * hw_pred.p90_wh_per_km
         except Exception as exc:
             details.append({
                 "ev_name": c["ev_name"],
@@ -1108,10 +1179,13 @@ def run_validation() -> dict:
     logger.info("Running MC band coverage ...")
     mc_band_all    = _band_coverage_mc(cases)
     mc_band_calib  = _band_coverage_mc(calib_cases)
+    mc_band_test   = _band_coverage_mc(test_cases)
+    mc_band_loo    = _band_coverage_mc_loo(cases, loo["entries"])
 
     logger.info("Running ML band coverage ...")
     ml_band_all    = _band_coverage_ml(cases)
     ml_band_calib  = _band_coverage_ml(calib_cases)
+    ml_band_test   = _band_coverage_ml(test_cases)
 
     output = {
         "scenario": SCENARIO,
@@ -1173,8 +1247,11 @@ def run_validation() -> dict:
             ),
             "mc_all_cases": mc_band_all,
             "mc_calib_cases": mc_band_calib,
+            "mc_test_cases": mc_band_test,
+            "mc_loo_cases": mc_band_loo,
             "ml_all_cases": ml_band_all,
             "ml_calib_cases": ml_band_calib,
+            "ml_test_cases": ml_band_test,
         },
         "results": all_results,
         "notes": [

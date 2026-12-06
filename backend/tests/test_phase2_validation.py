@@ -336,8 +336,9 @@ class TestRunValidationPhase2:
         from app.validation import run_validation
         out = run_validation()
         assert "band_coverage" in out
-        assert "mc_all_cases" in out["band_coverage"]
-        assert "ml_all_cases" in out["band_coverage"]
+        for key in ("mc_all_cases", "mc_calib_cases", "mc_test_cases", "mc_loo_cases",
+                    "ml_all_cases", "ml_calib_cases", "ml_test_cases"):
+            assert key in out["band_coverage"], f"Missing band_coverage key: {key}"
 
     def test_output_has_missing_sources(self):
         from app.validation import run_validation

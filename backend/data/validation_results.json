@@ -78,7 +78,9 @@
     "predicted_wh_per_km": 128.82,
     "pct_error": -0.7,
     "scenario": "40% city 35 km/h + 60% highway 80 km/h; 28 degrees C estimated; 2 occupants + 20 kg luggage (luggage modelled as extra mass)",
-    "note": "CALIBRATION-SET CROSS-CHECK, NOT INDEPENDENT. Tata Tiago EV 24 kWh is part of the calibration set. This check verifies scenario assumptions only. Temperature and average speeds are not published; marked estimated."
+    "note": "CALIBRATION-SET CROSS-CHECK, NOT INDEPENDENT. Tata Tiago EV 24 kWh is part of the calibration set. This check verifies scenario assumptions only.",
+    "calibration_set_cross_check": true,
+    "independent": false
   },
   "residual_diagnostics": {
     "residuals_wh_per_km": [
@@ -126,6 +128,1034 @@
       "p_value": 0.777541
     },
     "interpretation": "No physics term added unless residual pattern is systematic and explained by a single missing term. See ASSUMPTIONS.md."
+  },
+  "loo_validation": {
+    "n": 16,
+    "mae_wh_per_km": 13.7884,
+    "mape_pct": 10.3551,
+    "spearman_rho": 0.7412,
+    "spearman_p_value": 0.001018,
+    "entries": [
+      {
+        "ev_name": "MG Comet EV",
+        "set": "calibration",
+        "measured_wh_per_km": 89.5,
+        "predicted_wh_per_km": 119.334,
+        "abs_error_wh_per_km": 29.834,
+        "pct_error": 33.334,
+        "loo_p_aux_kw": 1.3083,
+        "loo_eta_regen": 0.35
+      },
+      {
+        "ev_name": "Tata Tiago EV 24 kWh",
+        "set": "calibration",
+        "measured_wh_per_km": 128.7,
+        "predicted_wh_per_km": 119.457,
+        "abs_error_wh_per_km": 9.243,
+        "pct_error": 7.182,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "Tata Tigor EV",
+        "set": "test",
+        "measured_wh_per_km": 137.2,
+        "predicted_wh_per_km": 120.329,
+        "abs_error_wh_per_km": 16.87,
+        "pct_error": 12.296,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "Citroen eC3",
+        "set": "test",
+        "measured_wh_per_km": 128.2,
+        "predicted_wh_per_km": 123.668,
+        "abs_error_wh_per_km": 4.532,
+        "pct_error": 3.535,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "MG Windsor EV",
+        "set": "test",
+        "measured_wh_per_km": 123.5,
+        "predicted_wh_per_km": 159.291,
+        "abs_error_wh_per_km": 35.791,
+        "pct_error": 28.98,
+        "loo_p_aux_kw": 0.3417,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "Tata Nexon EV 40.5 kWh",
+        "set": "test",
+        "measured_wh_per_km": 147.1,
+        "predicted_wh_per_km": 129.806,
+        "abs_error_wh_per_km": 17.294,
+        "pct_error": 11.757,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "Tata Nexon EV 45 kWh",
+        "set": "calibration",
+        "measured_wh_per_km": 128.4,
+        "predicted_wh_per_km": 130.351,
+        "abs_error_wh_per_km": 1.951,
+        "pct_error": 1.519,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "MG ZS EV",
+        "set": "test",
+        "measured_wh_per_km": 149.3,
+        "predicted_wh_per_km": 139.834,
+        "abs_error_wh_per_km": 9.466,
+        "pct_error": 6.34,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "Hyundai Creta Electric LR",
+        "set": "test",
+        "measured_wh_per_km": 119.0,
+        "predicted_wh_per_km": 136.272,
+        "abs_error_wh_per_km": 17.272,
+        "pct_error": 14.514,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "Kia Carens Clavis EV",
+        "set": "test",
+        "measured_wh_per_km": 141.2,
+        "predicted_wh_per_km": 151.127,
+        "abs_error_wh_per_km": 9.928,
+        "pct_error": 7.031,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "Tata Curvv EV",
+        "set": "calibration",
+        "measured_wh_per_km": 150.6,
+        "predicted_wh_per_km": 145.46,
+        "abs_error_wh_per_km": 5.139,
+        "pct_error": 3.413,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "VinFast VF7 AWD",
+        "set": "test",
+        "measured_wh_per_km": 181.5,
+        "predicted_wh_per_km": 162.169,
+        "abs_error_wh_per_km": 19.331,
+        "pct_error": 10.65,
+        "loo_p_aux_kw": 0.3417,
+        "loo_eta_regen": 0.2
+      },
+      {
+        "ev_name": "Tata Harrier EV AWD",
+        "set": "calibration",
+        "measured_wh_per_km": 187.0,
+        "predicted_wh_per_km": 175.23,
+        "abs_error_wh_per_km": 11.77,
+        "pct_error": 6.294,
+        "loo_p_aux_kw": 0.3417,
+        "loo_eta_regen": 0.2
+      },
+      {
+        "ev_name": "Mahindra BE 6",
+        "set": "test",
+        "measured_wh_per_km": 176.1,
+        "predicted_wh_per_km": 159.295,
+        "abs_error_wh_per_km": 16.805,
+        "pct_error": 9.543,
+        "loo_p_aux_kw": 0.3417,
+        "loo_eta_regen": 0.2
+      },
+      {
+        "ev_name": "Mahindra XEV 9e",
+        "set": "test",
+        "measured_wh_per_km": 173.0,
+        "predicted_wh_per_km": 172.392,
+        "abs_error_wh_per_km": 0.608,
+        "pct_error": 0.351,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      },
+      {
+        "ev_name": "Mahindra XEV 9S",
+        "set": "test",
+        "measured_wh_per_km": 165.3,
+        "predicted_wh_per_km": 180.082,
+        "abs_error_wh_per_km": 14.781,
+        "pct_error": 8.942,
+        "loo_p_aux_kw": 0.1,
+        "loo_eta_regen": 0.15
+      }
+    ],
+    "note": "Out-of-sample LOO: each case predicted by a model fitted on the other 15 Autocar cases. Grid search only (no local refine) per fold."
+  },
+  "bootstrap_ci": {
+    "n": 10000,
+    "seed": 42,
+    "note": "Bootstrap CIs use the full calibrated config \u2014 this is IN-SAMPLE uncertainty. Out-of-sample uncertainty is reported in loo_validation.",
+    "mae_wh_per_km": {
+      "mean": 12.24414,
+      "ci_lower_95": 8.50524,
+      "ci_upper_95": 16.29647
+    },
+    "mape_pct": {
+      "mean": 9.12577,
+      "ci_lower_95": 5.91406,
+      "ci_upper_95": 12.85723
+    },
+    "spearman_rho": {
+      "mean": 0.7071,
+      "ci_lower_95": 0.33926,
+      "ci_upper_95": 0.91691
+    },
+    "paired_diff_vs_claimed_mae": {
+      "mean": -25.69454,
+      "ci_lower_95": -36.05269,
+      "ci_upper_95": -14.34822
+    }
+  },
+  "missing_independent_sources": {
+    "n_missing": 16,
+    "ev_names": [
+      "MG Comet EV",
+      "Tata Tiago EV 24 kWh",
+      "Tata Tigor EV",
+      "Citroen eC3",
+      "MG Windsor EV",
+      "Tata Nexon EV 40.5 kWh",
+      "Tata Nexon EV 45 kWh",
+      "MG ZS EV",
+      "Hyundai Creta Electric LR",
+      "Kia Carens Clavis EV",
+      "Tata Curvv EV",
+      "VinFast VF7 AWD",
+      "Tata Harrier EV AWD",
+      "Mahindra BE 6",
+      "Mahindra XEV 9e",
+      "Mahindra XEV 9S"
+    ],
+    "note": "EVs with empty 'independent_source_url' in validation_cases.csv. Run backend/scripts/check_sources.py to see this list."
+  },
+  "band_coverage": {
+    "note": "Band reflects assumed parameter uncertainty; coverage on road tests is the real check.",
+    "mc_all_cases": {
+      "n": 16,
+      "n_inside_band": 14,
+      "coverage": 0.875,
+      "wilson_ci_95_lower": 0.6398,
+      "wilson_ci_95_upper": 0.965,
+      "mean_band_width_wh_per_km": 43.436,
+      "n_draws": 1000,
+      "seed": 42,
+      "note": "Band reflects assumed parameter uncertainty (bootstrap-derived sigmas). Coverage on road tests is the real check.",
+      "details": [
+        {
+          "ev_name": "MG Comet EV",
+          "measured_wh_per_km": 89.5,
+          "mc_p10_wh_per_km": 96.35,
+          "mc_p50_wh_per_km": 112.828,
+          "mc_p90_wh_per_km": 130.266,
+          "band_width_wh_per_km": 33.916,
+          "in_band": false
+        },
+        {
+          "ev_name": "Tata Tiago EV 24 kWh",
+          "measured_wh_per_km": 128.7,
+          "mc_p10_wh_per_km": 107.001,
+          "mc_p50_wh_per_km": 123.918,
+          "mc_p90_wh_per_km": 142.442,
+          "band_width_wh_per_km": 35.44,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Tigor EV",
+          "measured_wh_per_km": 137.2,
+          "mc_p10_wh_per_km": 105.24,
+          "mc_p50_wh_per_km": 124.515,
+          "mc_p90_wh_per_km": 142.963,
+          "band_width_wh_per_km": 37.723,
+          "in_band": true
+        },
+        {
+          "ev_name": "Citroen eC3",
+          "measured_wh_per_km": 128.2,
+          "mc_p10_wh_per_km": 109.838,
+          "mc_p50_wh_per_km": 128.756,
+          "mc_p90_wh_per_km": 147.42,
+          "band_width_wh_per_km": 37.582,
+          "in_band": true
+        },
+        {
+          "ev_name": "MG Windsor EV",
+          "measured_wh_per_km": 123.5,
+          "mc_p10_wh_per_km": 135.125,
+          "mc_p50_wh_per_km": 158.635,
+          "mc_p90_wh_per_km": 181.423,
+          "band_width_wh_per_km": 46.297,
+          "in_band": false
+        },
+        {
+          "ev_name": "Tata Nexon EV 40.5 kWh",
+          "measured_wh_per_km": 147.1,
+          "mc_p10_wh_per_km": 113.738,
+          "mc_p50_wh_per_km": 134.72,
+          "mc_p90_wh_per_km": 154.534,
+          "band_width_wh_per_km": 40.796,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Nexon EV 45 kWh",
+          "measured_wh_per_km": 128.4,
+          "mc_p10_wh_per_km": 113.882,
+          "mc_p50_wh_per_km": 134.488,
+          "mc_p90_wh_per_km": 154.669,
+          "band_width_wh_per_km": 40.787,
+          "in_band": true
+        },
+        {
+          "ev_name": "MG ZS EV",
+          "measured_wh_per_km": 149.3,
+          "mc_p10_wh_per_km": 124.049,
+          "mc_p50_wh_per_km": 143.321,
+          "mc_p90_wh_per_km": 165.175,
+          "band_width_wh_per_km": 41.126,
+          "in_band": true
+        },
+        {
+          "ev_name": "Hyundai Creta Electric LR",
+          "measured_wh_per_km": 119.0,
+          "mc_p10_wh_per_km": 118.81,
+          "mc_p50_wh_per_km": 140.144,
+          "mc_p90_wh_per_km": 160.484,
+          "band_width_wh_per_km": 41.674,
+          "in_band": true
+        },
+        {
+          "ev_name": "Kia Carens Clavis EV",
+          "measured_wh_per_km": 141.2,
+          "mc_p10_wh_per_km": 134.374,
+          "mc_p50_wh_per_km": 156.29,
+          "mc_p90_wh_per_km": 178.685,
+          "band_width_wh_per_km": 44.311,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Curvv EV",
+          "measured_wh_per_km": 150.6,
+          "mc_p10_wh_per_km": 129.758,
+          "mc_p50_wh_per_km": 151.431,
+          "mc_p90_wh_per_km": 173.917,
+          "band_width_wh_per_km": 44.158,
+          "in_band": true
+        },
+        {
+          "ev_name": "VinFast VF7 AWD",
+          "measured_wh_per_km": 181.5,
+          "mc_p10_wh_per_km": 144.711,
+          "mc_p50_wh_per_km": 168.425,
+          "mc_p90_wh_per_km": 192.393,
+          "band_width_wh_per_km": 47.682,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Harrier EV AWD",
+          "measured_wh_per_km": 187.0,
+          "mc_p10_wh_per_km": 155.899,
+          "mc_p50_wh_per_km": 182.85,
+          "mc_p90_wh_per_km": 208.811,
+          "band_width_wh_per_km": 52.911,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra BE 6",
+          "measured_wh_per_km": 176.1,
+          "mc_p10_wh_per_km": 141.715,
+          "mc_p50_wh_per_km": 165.801,
+          "mc_p90_wh_per_km": 187.816,
+          "band_width_wh_per_km": 46.101,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra XEV 9e",
+          "measured_wh_per_km": 173.0,
+          "mc_p10_wh_per_km": 151.325,
+          "mc_p50_wh_per_km": 177.46,
+          "mc_p90_wh_per_km": 201.996,
+          "band_width_wh_per_km": 50.671,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra XEV 9S",
+          "measured_wh_per_km": 165.3,
+          "mc_p10_wh_per_km": 158.77,
+          "mc_p50_wh_per_km": 184.949,
+          "mc_p90_wh_per_km": 212.565,
+          "band_width_wh_per_km": 53.795,
+          "in_band": true
+        }
+      ]
+    },
+    "mc_calib_cases": {
+      "n": 5,
+      "n_inside_band": 4,
+      "coverage": 0.8,
+      "wilson_ci_95_lower": 0.3755,
+      "wilson_ci_95_upper": 0.9638,
+      "mean_band_width_wh_per_km": 41.29,
+      "n_draws": 1000,
+      "seed": 42,
+      "note": "Band reflects assumed parameter uncertainty (bootstrap-derived sigmas). Coverage on road tests is the real check.",
+      "details": [
+        {
+          "ev_name": "MG Comet EV",
+          "measured_wh_per_km": 89.5,
+          "mc_p10_wh_per_km": 96.35,
+          "mc_p50_wh_per_km": 112.828,
+          "mc_p90_wh_per_km": 130.266,
+          "band_width_wh_per_km": 33.916,
+          "in_band": false
+        },
+        {
+          "ev_name": "Tata Tiago EV 24 kWh",
+          "measured_wh_per_km": 128.7,
+          "mc_p10_wh_per_km": 107.001,
+          "mc_p50_wh_per_km": 123.918,
+          "mc_p90_wh_per_km": 142.442,
+          "band_width_wh_per_km": 35.44,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Nexon EV 45 kWh",
+          "measured_wh_per_km": 128.4,
+          "mc_p10_wh_per_km": 114.077,
+          "mc_p50_wh_per_km": 134.772,
+          "mc_p90_wh_per_km": 154.279,
+          "band_width_wh_per_km": 40.201,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Curvv EV",
+          "measured_wh_per_km": 150.6,
+          "mc_p10_wh_per_km": 129.174,
+          "mc_p50_wh_per_km": 150.795,
+          "mc_p90_wh_per_km": 172.642,
+          "band_width_wh_per_km": 43.468,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Harrier EV AWD",
+          "measured_wh_per_km": 187.0,
+          "mc_p10_wh_per_km": 154.298,
+          "mc_p50_wh_per_km": 181.647,
+          "mc_p90_wh_per_km": 207.721,
+          "band_width_wh_per_km": 53.423,
+          "in_band": true
+        }
+      ]
+    },
+    "mc_test_cases": {
+      "n": 11,
+      "n_inside_band": 9,
+      "coverage": 0.8182,
+      "wilson_ci_95_lower": 0.523,
+      "wilson_ci_95_upper": 0.9486,
+      "mean_band_width_wh_per_km": 44.672,
+      "n_draws": 1000,
+      "seed": 42,
+      "note": "Band reflects assumed parameter uncertainty (bootstrap-derived sigmas). Coverage on road tests is the real check.",
+      "details": [
+        {
+          "ev_name": "Tata Tigor EV",
+          "measured_wh_per_km": 137.2,
+          "mc_p10_wh_per_km": 106.846,
+          "mc_p50_wh_per_km": 124.546,
+          "mc_p90_wh_per_km": 143.678,
+          "band_width_wh_per_km": 36.832,
+          "in_band": true
+        },
+        {
+          "ev_name": "Citroen eC3",
+          "measured_wh_per_km": 128.2,
+          "mc_p10_wh_per_km": 110.703,
+          "mc_p50_wh_per_km": 128.05,
+          "mc_p90_wh_per_km": 147.585,
+          "band_width_wh_per_km": 36.882,
+          "in_band": true
+        },
+        {
+          "ev_name": "MG Windsor EV",
+          "measured_wh_per_km": 123.5,
+          "mc_p10_wh_per_km": 134.345,
+          "mc_p50_wh_per_km": 159.451,
+          "mc_p90_wh_per_km": 181.73,
+          "band_width_wh_per_km": 47.385,
+          "in_band": false
+        },
+        {
+          "ev_name": "Tata Nexon EV 40.5 kWh",
+          "measured_wh_per_km": 147.1,
+          "mc_p10_wh_per_km": 115.336,
+          "mc_p50_wh_per_km": 135.115,
+          "mc_p90_wh_per_km": 154.332,
+          "band_width_wh_per_km": 38.997,
+          "in_band": true
+        },
+        {
+          "ev_name": "MG ZS EV",
+          "measured_wh_per_km": 149.3,
+          "mc_p10_wh_per_km": 122.572,
+          "mc_p50_wh_per_km": 143.897,
+          "mc_p90_wh_per_km": 164.971,
+          "band_width_wh_per_km": 42.399,
+          "in_band": true
+        },
+        {
+          "ev_name": "Hyundai Creta Electric LR",
+          "measured_wh_per_km": 119.0,
+          "mc_p10_wh_per_km": 119.579,
+          "mc_p50_wh_per_km": 141.472,
+          "mc_p90_wh_per_km": 161.471,
+          "band_width_wh_per_km": 41.892,
+          "in_band": false
+        },
+        {
+          "ev_name": "Kia Carens Clavis EV",
+          "measured_wh_per_km": 141.2,
+          "mc_p10_wh_per_km": 131.856,
+          "mc_p50_wh_per_km": 155.663,
+          "mc_p90_wh_per_km": 178.23,
+          "band_width_wh_per_km": 46.374,
+          "in_band": true
+        },
+        {
+          "ev_name": "VinFast VF7 AWD",
+          "measured_wh_per_km": 181.5,
+          "mc_p10_wh_per_km": 144.209,
+          "mc_p50_wh_per_km": 167.259,
+          "mc_p90_wh_per_km": 191.299,
+          "band_width_wh_per_km": 47.09,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra BE 6",
+          "measured_wh_per_km": 176.1,
+          "mc_p10_wh_per_km": 139.695,
+          "mc_p50_wh_per_km": 164.685,
+          "mc_p90_wh_per_km": 188.195,
+          "band_width_wh_per_km": 48.5,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra XEV 9e",
+          "measured_wh_per_km": 173.0,
+          "mc_p10_wh_per_km": 153.048,
+          "mc_p50_wh_per_km": 178.543,
+          "mc_p90_wh_per_km": 203.941,
+          "band_width_wh_per_km": 50.894,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra XEV 9S",
+          "measured_wh_per_km": 165.3,
+          "mc_p10_wh_per_km": 159.731,
+          "mc_p50_wh_per_km": 186.847,
+          "mc_p90_wh_per_km": 213.881,
+          "band_width_wh_per_km": 54.15,
+          "in_band": true
+        }
+      ]
+    },
+    "mc_loo_cases": {
+      "n": 16,
+      "n_inside_band": 14,
+      "coverage": 0.875,
+      "wilson_ci_95_lower": 0.6398,
+      "wilson_ci_95_upper": 0.965,
+      "mean_band_width_wh_per_km": 45.344,
+      "n_draws": 1000,
+      "seed": 42,
+      "note": "Out-of-sample LOO MC coverage (fold centres refitted on other 15 cases). Band reflects assumed parameter uncertainty; coverage on road tests is the real check.",
+      "details": [
+        {
+          "ev_name": "MG Comet EV",
+          "measured_wh_per_km": 89.5,
+          "mc_p10_wh_per_km": 102.438,
+          "mc_p50_wh_per_km": 120.64,
+          "mc_p90_wh_per_km": 139.092,
+          "band_width_wh_per_km": 36.654,
+          "in_band": false
+        },
+        {
+          "ev_name": "Tata Tiago EV 24 kWh",
+          "measured_wh_per_km": 128.7,
+          "mc_p10_wh_per_km": 103.267,
+          "mc_p50_wh_per_km": 121.481,
+          "mc_p90_wh_per_km": 139.775,
+          "band_width_wh_per_km": 36.508,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Tigor EV",
+          "measured_wh_per_km": 137.2,
+          "mc_p10_wh_per_km": 105.006,
+          "mc_p50_wh_per_km": 122.106,
+          "mc_p90_wh_per_km": 141.893,
+          "band_width_wh_per_km": 36.887,
+          "in_band": true
+        },
+        {
+          "ev_name": "Citroen eC3",
+          "measured_wh_per_km": 128.2,
+          "mc_p10_wh_per_km": 105.64,
+          "mc_p50_wh_per_km": 124.983,
+          "mc_p90_wh_per_km": 145.618,
+          "band_width_wh_per_km": 39.978,
+          "in_band": true
+        },
+        {
+          "ev_name": "MG Windsor EV",
+          "measured_wh_per_km": 123.5,
+          "mc_p10_wh_per_km": 136.912,
+          "mc_p50_wh_per_km": 159.942,
+          "mc_p90_wh_per_km": 185.309,
+          "band_width_wh_per_km": 48.397,
+          "in_band": false
+        },
+        {
+          "ev_name": "Tata Nexon EV 40.5 kWh",
+          "measured_wh_per_km": 147.1,
+          "mc_p10_wh_per_km": 111.576,
+          "mc_p50_wh_per_km": 132.067,
+          "mc_p90_wh_per_km": 151.569,
+          "band_width_wh_per_km": 39.992,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Nexon EV 45 kWh",
+          "measured_wh_per_km": 128.4,
+          "mc_p10_wh_per_km": 114.616,
+          "mc_p50_wh_per_km": 132.881,
+          "mc_p90_wh_per_km": 152.833,
+          "band_width_wh_per_km": 38.217,
+          "in_band": true
+        },
+        {
+          "ev_name": "MG ZS EV",
+          "measured_wh_per_km": 149.3,
+          "mc_p10_wh_per_km": 121.916,
+          "mc_p50_wh_per_km": 142.812,
+          "mc_p90_wh_per_km": 164.607,
+          "band_width_wh_per_km": 42.691,
+          "in_band": true
+        },
+        {
+          "ev_name": "Hyundai Creta Electric LR",
+          "measured_wh_per_km": 119.0,
+          "mc_p10_wh_per_km": 116.684,
+          "mc_p50_wh_per_km": 139.391,
+          "mc_p90_wh_per_km": 160.313,
+          "band_width_wh_per_km": 43.629,
+          "in_band": true
+        },
+        {
+          "ev_name": "Kia Carens Clavis EV",
+          "measured_wh_per_km": 141.2,
+          "mc_p10_wh_per_km": 130.422,
+          "mc_p50_wh_per_km": 152.975,
+          "mc_p90_wh_per_km": 177.162,
+          "band_width_wh_per_km": 46.74,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Curvv EV",
+          "measured_wh_per_km": 150.6,
+          "mc_p10_wh_per_km": 125.141,
+          "mc_p50_wh_per_km": 147.344,
+          "mc_p90_wh_per_km": 169.541,
+          "band_width_wh_per_km": 44.4,
+          "in_band": true
+        },
+        {
+          "ev_name": "VinFast VF7 AWD",
+          "measured_wh_per_km": 181.5,
+          "mc_p10_wh_per_km": 137.35,
+          "mc_p50_wh_per_km": 163.669,
+          "mc_p90_wh_per_km": 191.121,
+          "band_width_wh_per_km": 53.77,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Harrier EV AWD",
+          "measured_wh_per_km": 187.0,
+          "mc_p10_wh_per_km": 148.5,
+          "mc_p50_wh_per_km": 175.902,
+          "mc_p90_wh_per_km": 205.31,
+          "band_width_wh_per_km": 56.81,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra BE 6",
+          "measured_wh_per_km": 176.1,
+          "mc_p10_wh_per_km": 135.889,
+          "mc_p50_wh_per_km": 160.471,
+          "mc_p90_wh_per_km": 186.116,
+          "band_width_wh_per_km": 50.227,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra XEV 9e",
+          "measured_wh_per_km": 173.0,
+          "mc_p10_wh_per_km": 148.218,
+          "mc_p50_wh_per_km": 174.763,
+          "mc_p90_wh_per_km": 201.834,
+          "band_width_wh_per_km": 53.617,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra XEV 9S",
+          "measured_wh_per_km": 165.3,
+          "mc_p10_wh_per_km": 152.918,
+          "mc_p50_wh_per_km": 181.094,
+          "mc_p90_wh_per_km": 209.905,
+          "band_width_wh_per_km": 56.987,
+          "in_band": true
+        }
+      ]
+    },
+    "ml_all_cases": {
+      "n": 16,
+      "n_inside_band": 14,
+      "coverage": 0.875,
+      "wilson_ci_95_lower": 0.6398,
+      "wilson_ci_95_upper": 0.965,
+      "mean_band_width_wh_per_km": 53.123,
+      "ml_available": true,
+      "note": "Band reflects assumed parameter uncertainty (from ML model training). Coverage on road tests is the real check.",
+      "details": [
+        {
+          "ev_name": "MG Comet EV",
+          "measured_wh_per_km": 89.5,
+          "ml_p10_wh_per_km": 91.52,
+          "ml_p50_wh_per_km": 112.25,
+          "ml_p90_wh_per_km": 133.415,
+          "band_width_wh_per_km": 41.895,
+          "in_band": false
+        },
+        {
+          "ev_name": "Tata Tiago EV 24 kWh",
+          "measured_wh_per_km": 128.7,
+          "ml_p10_wh_per_km": 100.665,
+          "ml_p50_wh_per_km": 122.89,
+          "ml_p90_wh_per_km": 145.93,
+          "band_width_wh_per_km": 45.265,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Tigor EV",
+          "measured_wh_per_km": 137.2,
+          "ml_p10_wh_per_km": 101.465,
+          "ml_p50_wh_per_km": 124.07,
+          "ml_p90_wh_per_km": 147.005,
+          "band_width_wh_per_km": 45.54,
+          "in_band": true
+        },
+        {
+          "ev_name": "Citroen eC3",
+          "measured_wh_per_km": 128.2,
+          "ml_p10_wh_per_km": 104.375,
+          "ml_p50_wh_per_km": 127.45,
+          "ml_p90_wh_per_km": 150.58,
+          "band_width_wh_per_km": 46.205,
+          "in_band": true
+        },
+        {
+          "ev_name": "MG Windsor EV",
+          "measured_wh_per_km": 123.5,
+          "ml_p10_wh_per_km": 130.06,
+          "ml_p50_wh_per_km": 158.23,
+          "ml_p90_wh_per_km": 187.245,
+          "band_width_wh_per_km": 57.185,
+          "in_band": false
+        },
+        {
+          "ev_name": "Tata Nexon EV 40.5 kWh",
+          "measured_wh_per_km": 147.1,
+          "ml_p10_wh_per_km": 108.64,
+          "ml_p50_wh_per_km": 133.54,
+          "ml_p90_wh_per_km": 156.68,
+          "band_width_wh_per_km": 48.04,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Nexon EV 45 kWh",
+          "measured_wh_per_km": 128.4,
+          "ml_p10_wh_per_km": 109.015,
+          "ml_p50_wh_per_km": 134.04,
+          "ml_p90_wh_per_km": 156.545,
+          "band_width_wh_per_km": 47.53,
+          "in_band": true
+        },
+        {
+          "ev_name": "MG ZS EV",
+          "measured_wh_per_km": 149.3,
+          "ml_p10_wh_per_km": 117.495,
+          "ml_p50_wh_per_km": 143.93,
+          "ml_p90_wh_per_km": 166.85,
+          "band_width_wh_per_km": 49.355,
+          "in_band": true
+        },
+        {
+          "ev_name": "Hyundai Creta Electric LR",
+          "measured_wh_per_km": 119.0,
+          "ml_p10_wh_per_km": 114.465,
+          "ml_p50_wh_per_km": 140.355,
+          "ml_p90_wh_per_km": 164.005,
+          "band_width_wh_per_km": 49.54,
+          "in_band": true
+        },
+        {
+          "ev_name": "Kia Carens Clavis EV",
+          "measured_wh_per_km": 141.2,
+          "ml_p10_wh_per_km": 126.925,
+          "ml_p50_wh_per_km": 154.61,
+          "ml_p90_wh_per_km": 182.535,
+          "band_width_wh_per_km": 55.61,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Curvv EV",
+          "measured_wh_per_km": 150.6,
+          "ml_p10_wh_per_km": 122.015,
+          "ml_p50_wh_per_km": 149.39,
+          "ml_p90_wh_per_km": 175.265,
+          "band_width_wh_per_km": 53.25,
+          "in_band": true
+        },
+        {
+          "ev_name": "VinFast VF7 AWD",
+          "measured_wh_per_km": 181.5,
+          "ml_p10_wh_per_km": 137.61,
+          "ml_p50_wh_per_km": 167.77,
+          "ml_p90_wh_per_km": 197.34,
+          "band_width_wh_per_km": 59.73,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Harrier EV AWD",
+          "measured_wh_per_km": 187.0,
+          "ml_p10_wh_per_km": 149.285,
+          "ml_p50_wh_per_km": 181.68,
+          "ml_p90_wh_per_km": 213.02,
+          "band_width_wh_per_km": 63.735,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra BE 6",
+          "measured_wh_per_km": 176.1,
+          "ml_p10_wh_per_km": 135.205,
+          "ml_p50_wh_per_km": 164.58,
+          "ml_p90_wh_per_km": 193.865,
+          "band_width_wh_per_km": 58.66,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra XEV 9e",
+          "measured_wh_per_km": 173.0,
+          "ml_p10_wh_per_km": 145.29,
+          "ml_p50_wh_per_km": 176.595,
+          "ml_p90_wh_per_km": 207.725,
+          "band_width_wh_per_km": 62.435,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra XEV 9S",
+          "measured_wh_per_km": 165.3,
+          "ml_p10_wh_per_km": 151.97,
+          "ml_p50_wh_per_km": 184.255,
+          "ml_p90_wh_per_km": 217.955,
+          "band_width_wh_per_km": 65.985,
+          "in_band": true
+        }
+      ]
+    },
+    "ml_calib_cases": {
+      "n": 5,
+      "n_inside_band": 4,
+      "coverage": 0.8,
+      "wilson_ci_95_lower": 0.3755,
+      "wilson_ci_95_upper": 0.9638,
+      "mean_band_width_wh_per_km": 50.335,
+      "ml_available": true,
+      "note": "Band reflects assumed parameter uncertainty (from ML model training). Coverage on road tests is the real check.",
+      "details": [
+        {
+          "ev_name": "MG Comet EV",
+          "measured_wh_per_km": 89.5,
+          "ml_p10_wh_per_km": 91.52,
+          "ml_p50_wh_per_km": 112.25,
+          "ml_p90_wh_per_km": 133.415,
+          "band_width_wh_per_km": 41.895,
+          "in_band": false
+        },
+        {
+          "ev_name": "Tata Tiago EV 24 kWh",
+          "measured_wh_per_km": 128.7,
+          "ml_p10_wh_per_km": 100.665,
+          "ml_p50_wh_per_km": 122.89,
+          "ml_p90_wh_per_km": 145.93,
+          "band_width_wh_per_km": 45.265,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Nexon EV 45 kWh",
+          "measured_wh_per_km": 128.4,
+          "ml_p10_wh_per_km": 109.015,
+          "ml_p50_wh_per_km": 134.04,
+          "ml_p90_wh_per_km": 156.545,
+          "band_width_wh_per_km": 47.53,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Curvv EV",
+          "measured_wh_per_km": 150.6,
+          "ml_p10_wh_per_km": 122.015,
+          "ml_p50_wh_per_km": 149.39,
+          "ml_p90_wh_per_km": 175.265,
+          "band_width_wh_per_km": 53.25,
+          "in_band": true
+        },
+        {
+          "ev_name": "Tata Harrier EV AWD",
+          "measured_wh_per_km": 187.0,
+          "ml_p10_wh_per_km": 149.285,
+          "ml_p50_wh_per_km": 181.68,
+          "ml_p90_wh_per_km": 213.02,
+          "band_width_wh_per_km": 63.735,
+          "in_band": true
+        }
+      ]
+    },
+    "ml_test_cases": {
+      "n": 11,
+      "n_inside_band": 10,
+      "coverage": 0.9091,
+      "wilson_ci_95_lower": 0.6226,
+      "wilson_ci_95_upper": 0.9838,
+      "mean_band_width_wh_per_km": 54.39,
+      "ml_available": true,
+      "note": "Band reflects assumed parameter uncertainty (from ML model training). Coverage on road tests is the real check.",
+      "details": [
+        {
+          "ev_name": "Tata Tigor EV",
+          "measured_wh_per_km": 137.2,
+          "ml_p10_wh_per_km": 101.465,
+          "ml_p50_wh_per_km": 124.07,
+          "ml_p90_wh_per_km": 147.005,
+          "band_width_wh_per_km": 45.54,
+          "in_band": true
+        },
+        {
+          "ev_name": "Citroen eC3",
+          "measured_wh_per_km": 128.2,
+          "ml_p10_wh_per_km": 104.375,
+          "ml_p50_wh_per_km": 127.45,
+          "ml_p90_wh_per_km": 150.58,
+          "band_width_wh_per_km": 46.205,
+          "in_band": true
+        },
+        {
+          "ev_name": "MG Windsor EV",
+          "measured_wh_per_km": 123.5,
+          "ml_p10_wh_per_km": 130.06,
+          "ml_p50_wh_per_km": 158.23,
+          "ml_p90_wh_per_km": 187.245,
+          "band_width_wh_per_km": 57.185,
+          "in_band": false
+        },
+        {
+          "ev_name": "Tata Nexon EV 40.5 kWh",
+          "measured_wh_per_km": 147.1,
+          "ml_p10_wh_per_km": 108.64,
+          "ml_p50_wh_per_km": 133.54,
+          "ml_p90_wh_per_km": 156.68,
+          "band_width_wh_per_km": 48.04,
+          "in_band": true
+        },
+        {
+          "ev_name": "MG ZS EV",
+          "measured_wh_per_km": 149.3,
+          "ml_p10_wh_per_km": 117.495,
+          "ml_p50_wh_per_km": 143.93,
+          "ml_p90_wh_per_km": 166.85,
+          "band_width_wh_per_km": 49.355,
+          "in_band": true
+        },
+        {
+          "ev_name": "Hyundai Creta Electric LR",
+          "measured_wh_per_km": 119.0,
+          "ml_p10_wh_per_km": 114.465,
+          "ml_p50_wh_per_km": 140.355,
+          "ml_p90_wh_per_km": 164.005,
+          "band_width_wh_per_km": 49.54,
+          "in_band": true
+        },
+        {
+          "ev_name": "Kia Carens Clavis EV",
+          "measured_wh_per_km": 141.2,
+          "ml_p10_wh_per_km": 126.925,
+          "ml_p50_wh_per_km": 154.61,
+          "ml_p90_wh_per_km": 182.535,
+          "band_width_wh_per_km": 55.61,
+          "in_band": true
+        },
+        {
+          "ev_name": "VinFast VF7 AWD",
+          "measured_wh_per_km": 181.5,
+          "ml_p10_wh_per_km": 137.61,
+          "ml_p50_wh_per_km": 167.77,
+          "ml_p90_wh_per_km": 197.34,
+          "band_width_wh_per_km": 59.73,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra BE 6",
+          "measured_wh_per_km": 176.1,
+          "ml_p10_wh_per_km": 135.205,
+          "ml_p50_wh_per_km": 164.58,
+          "ml_p90_wh_per_km": 193.865,
+          "band_width_wh_per_km": 58.66,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra XEV 9e",
+          "measured_wh_per_km": 173.0,
+          "ml_p10_wh_per_km": 145.29,
+          "ml_p50_wh_per_km": 176.595,
+          "ml_p90_wh_per_km": 207.725,
+          "band_width_wh_per_km": 62.435,
+          "in_band": true
+        },
+        {
+          "ev_name": "Mahindra XEV 9S",
+          "measured_wh_per_km": 165.3,
+          "ml_p10_wh_per_km": 151.97,
+          "ml_p50_wh_per_km": 184.255,
+          "ml_p90_wh_per_km": 217.955,
+          "band_width_wh_per_km": 65.985,
+          "in_band": true
+        }
+      ]
+    }
   },
   "results": [
     {
@@ -308,6 +1338,7 @@
   "notes": [
     "Validation target is Wh/km (= 1000 / km_per_kWh published by Autocar India).",
     "Test conditions for Autocar tests: Mumbai city+highway weekday loop, 2 occupants, AC auto 22 degrees C, regen set per road type, fully charged. Average speed, ambient temperature and elevation are NOT published and are marked estimated in validation_cases.csv.",
-    "Gaadify cross-check is a CALIBRATION-SET CROSS-CHECK, NOT INDEPENDENT. Tata Tiago EV 24 kWh is in the calibration set."
+    "Gaadify cross-check is a CALIBRATION-SET CROSS-CHECK, NOT INDEPENDENT. Tata Tiago EV 24 kWh is in the calibration set.",
+    "LOO validation: each case predicted by a model fitted on the other 15 cases (grid search only per fold). This is the primary out-of-sample metric."
   ]
 }

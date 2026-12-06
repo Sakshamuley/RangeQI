@@ -1273,6 +1273,6 @@
       "rmse_wh_per_km": 32.9129
     }
   ],
-  "timestamp": "2026-11-28T18:34:55.921308+00:00",
+  "timestamp": "2026-12-06T04:29:06.209416+00:00",
   "source_note": "Calibrated on 5 cases (Autocar India Apr 2026) using grid search (13x19) + Nelder-Mead local refinement. Bootstrap uncertainties from 1,000 resamples (seed=42). Single source of truth for all consumers (predict.py, recommend_service.py, data_gen.py)."
 }

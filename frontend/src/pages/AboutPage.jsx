@@ -1,11 +1,11 @@
 /**
- * AboutPage — Phase 7
+ * AboutPage — Methodology & Road-Test Accuracy
  *
- * Shows methodology, validation numbers (fetched live from /api/validation),
- * and the ML disclosure. No "validated" claim — shows computed error numbers.
+ * Fetches live numbers from /api/validation and /api/benchmark.
+ * Never uses the word "validated" except next to computed numbers and sample size.
  */
 import { useEffect, useState } from 'react'
-import { getValidation } from '../api/client'
+import { getBenchmark, getValidation } from '../api/client'
 
 function Stat({ label, value, sub }) {
   return (
@@ -18,14 +18,18 @@ function Stat({ label, value, sub }) {
 }
 
 export default function AboutPage() {
-  const [val, setVal]   = useState(null)
-  const [err, setErr]   = useState(false)
+  const [val, setVal]     = useState(null)
+  const [bench, setBench] = useState(null)
+  const [err, setErr]     = useState(false)
 
   useEffect(() => {
-    getValidation()
-      .then(setVal)
-      .catch(() => setErr(true))
+    getValidation().then(setVal).catch(() => setErr(true))
+    getBenchmark().then(setBench).catch(() => {})
   }, [])
+
+  const pAux = val?.calibration_params?.p_aux_kw
+  const etaRegen = val?.calibration_params?.eta_regen
+  const loo = val?.loo_validation
 
   return (
     <div className="max-w-3xl space-y-8">
@@ -34,54 +38,57 @@ export default function AboutPage() {
         <p className="text-slate-400">
           RangeIQ uses a segment-by-segment physics model calibrated against journalist road tests,
           plus an ML uncertainty estimator trained on simulated data. Here is exactly what we do
-          and what we don't claim.
+          and what we don&apos;t claim.
         </p>
       </div>
 
-      {/* Validation numbers — the only place we quote accuracy */}
+      {/* Road-test comparison — computed numbers + sample size */}
       <section className="bg-slate-800/60 rounded-xl p-6 border border-slate-700 space-y-4">
-        <h3 className="text-xl font-semibold text-rangeiq-500">Road-Test Validation</h3>
+        <h3 className="text-xl font-semibold text-rangeiq-500">Road-Test Accuracy</h3>
         <p className="text-sm text-slate-300">
-          The physics simulator was compared against Autocar India journalist test-drive results
-          (28 Apr 2026 road-test edition, cross-checked via Gaadify). These are the only
-          accuracy numbers we publish — measured, not claimed.
+          The physics simulator was evaluated against 16 Autocar India journalist test-drive results
+          (28 Apr 2026 edition). The Gaadify Tiago EV 24 kWh check is a{' '}
+          <strong className="text-amber-300">calibration-set cross-check, not independent</strong>,
+          since Tiago EV is in the 5-case calibration set.
         </p>
 
         {val ? (
           <>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <Stat
-                label="Simulator MAPE"
-                value={`${val.simulator_mape_pct?.toFixed(1) ?? '—'}%`}
-                sub="mean abs % error"
+                label="LOO MAPE (n=16)"
+                value={`${loo?.mape_pct?.toFixed(1) ?? '—'}%`}
+                sub={`MAE ${loo?.mae_wh_per_km?.toFixed(1) ?? '—'} Wh/km`}
               />
               <Stat
-                label="Calibrated MAPE"
-                value={`${val.calibrated_mape_pct?.toFixed(1) ?? val.calib_mape_pct?.toFixed(1) ?? '—'}%`}
-                sub="after calibration"
+                label={`Calib MAPE (n=${val.calibration_set?.n ?? 5})`}
+                value={`${val.calibration_set?.mape_pct?.toFixed(1) ?? '—'}%`}
+                sub="in-sample 5 cases"
               />
               <Stat
-                label="Test MAPE"
-                value={`${val.test_mape_pct?.toFixed(1) ?? '—'}%`}
-                sub="held-out set"
+                label={`Test MAPE (n=${val.test_set?.n ?? 11})`}
+                value={`${val.test_set?.mape_pct?.toFixed(1) ?? '—'}%`}
+                sub="5-case split held-out"
               />
               <Stat
-                label="Spearman ρ"
-                value={val.spearman_rho?.toFixed(3) ?? '—'}
-                sub={val.spearman_p != null ? `p=${val.spearman_p.toFixed(3)}` : ''}
+                label="Claimed Baseline (n=16)"
+                value={`${val.claimed_baseline?.mape_pct?.toFixed(1) ?? '—'}%`}
+                sub={`Spearman ρ = ${loo?.spearman_rho?.toFixed(3) ?? val.spearman_rank_correlation?.rho?.toFixed(3) ?? '—'}`}
               />
             </div>
             <div className="text-xs text-slate-500 space-y-1">
-              <p>Validation scenario: 50% city (35 km/h) + 50% highway (80 km/h), flat, 28°C, 2 passengers, AC on.</p>
-              <p>Calibrated parameters: p_aux_kw = {val.calibrated_p_aux_kw ?? 1.0} kW, η_regen = {val.calibrated_eta_regen ?? 0.30}.</p>
-              {val.n_cases != null && <p>Cases: {val.n_cases} Autocar India road tests.</p>}
-              {val.source && <p>Source: {val.source}</p>}
+              <p>Fixed scenario: 50% city (35 km/h) + 50% highway (80 km/h), flat, 28°C, 2 passengers, AC on.</p>
+              <p>
+                Calibrated parameters from <code>calibrated_params.json</code>: p_aux_kw ={' '}
+                {pAux != null ? `${pAux} kW` : '—'}, η_regen = {etaRegen != null ? etaRegen : '—'}.
+              </p>
+              <p>Cases: {val.all_cases_combined?.n ?? 16} Autocar India road tests (validated on n={val.all_cases_combined?.n ?? 16}: {val.all_cases_combined?.mape_pct?.toFixed(1) ?? '—'}% combined MAPE, {loo?.mape_pct?.toFixed(1) ?? '—'}% LOO MAPE).</p>
             </div>
           </>
         ) : err ? (
-          <p className="text-xs text-amber-400">Validation data unavailable — ensure backend has run validation.</p>
+          <p className="text-xs text-amber-400">Accuracy summary unavailable — ensure backend has run calibration.</p>
         ) : (
-          <p className="text-xs text-slate-400">Loading validation data…</p>
+          <p className="text-xs text-slate-400">Loading road-test accuracy data…</p>
         )}
       </section>
 
@@ -96,12 +103,12 @@ export default function AboutPage() {
           <li><strong>Rolling resistance</strong> — C<sub>rr</sub>·m·g (Gillespie, Vehicle Dynamics)</li>
           <li><strong>Gradient</strong> — m·g·sin θ over OSRM elevation profile</li>
           <li><strong>Inertia</strong> — accelerating from stop per stop-and-go model (Ahn &amp; Rakha 2016)</li>
-          <li><strong>Regenerative braking</strong> — partial energy recovery on descents (η_regen = 0.30, calibrated)</li>
-          <li><strong>Auxiliary loads</strong> — p_aux = 1.0 kW (calibrated), includes lights, infotainment</li>
+          <li><strong>Regenerative braking</strong> — partial energy recovery on descents (η_regen = {etaRegen ?? 'calibrated'}, from <code>calibrated_params.json</code>)</li>
+          <li><strong>Auxiliary loads</strong> — p_aux = {pAux != null ? `${pAux} kW` : 'calibrated'} (from <code>calibrated_params.json</code>), includes 12V electronics and lights</li>
           <li><strong>HVAC</strong> — thermal model per Yuksel &amp; Michalek 2015; AC only when ac_on = True</li>
         </ul>
         <p className="text-xs text-slate-500">
-          References: Gillespie "Fundamentals of Vehicle Dynamics"; Ahn &amp; Rakha, Appl. Energy 168 (2016);
+          References: Gillespie &quot;Fundamentals of Vehicle Dynamics&quot;; Ahn &amp; Rakha, Appl. Energy 168 (2016);
           Fiori et al. (2016); Dollinger &amp; Fischerauer, Energies 14(18) 5804 (2021);
           Yuksel &amp; Michalek 2015; ARAI AIS-040 (MIDC).
         </p>
@@ -113,13 +120,16 @@ export default function AboutPage() {
         <p className="text-sm text-slate-300">
           The ML layer is a fast emulator and uncertainty estimator of the physics model.
           It is <strong>trained on simulated data</strong> — not real telematics.
-          Accuracy against reality is judged only by the road-test validation above.
+          Band reflects assumed parameter uncertainty; coverage on road tests is the real check.
         </p>
         <ul className="text-sm text-slate-400 space-y-1 list-disc pl-5">
           <li>16 EVs × 300 synthetic trips × 40 Monte Carlo parameter samples = 192,000 physics calls → 4,800 training rows</li>
-          <li>HistGradientBoostingRegressor with quantile loss (p10, p50, p90)</li>
+          <li>HistGradientBoostingRegressor with pinball loss (p10, p50, p90), target mode: {bench?.ml_target ?? 'ratio/energy'}</li>
           <li>GroupKFold(4) by EV model — prevents data leakage across vehicles</li>
-          <li>Cross-validated MAE (p50): ~7.7 Wh/km on simulated data</li>
+          <li>
+            Simulated median (p50) OOF MAE:{' '}
+            {bench?.p50_metrics_simulated?.mae != null ? `${bench.p50_metrics_simulated.mae.toFixed(1)} Wh/km` : 'see Benchmark page'}
+          </li>
         </ul>
         <p className="text-xs text-slate-500">
           p90 Wh/km → conservative (short) range · p10 Wh/km → optimistic (long) range.
