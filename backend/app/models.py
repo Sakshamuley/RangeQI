@@ -44,6 +44,7 @@ class EVModel(Base):
     claimed_range_km = Column(Float, nullable=False)
     claimed_cycle = Column(String(10), nullable=False)     # ARAI|MIDC|WLTP
     spec_source_url = Column(String(512))
+    verified = Column(Boolean, nullable=False, default=False)
 
     # ── Battery ───────────────────────────────────────────────────────────────
     battery_capacity_kwh = Column(Float, nullable=False)   # nominal (gross) kWh

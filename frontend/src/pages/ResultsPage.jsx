@@ -68,6 +68,11 @@ function EVCard({ rec, required_km, showTieBadge }) {
               <h3 className="font-semibold text-lg">{rec.model_name}</h3>
               {rec.variant && <span className="text-xs bg-slate-700 rounded px-2 py-0.5 text-slate-300">{rec.variant}</span>}
               <span className="text-xs bg-slate-700 rounded px-2 py-0.5 text-slate-400 capitalize">{rec.body_type}</span>
+              {rec.verified && (
+                <span className="text-xs bg-emerald-950/70 border border-emerald-700/60 rounded px-2 py-0.5 text-emerald-300">
+                  Verified specs
+                </span>
+              )}
               {showTieBadge && (
                 <span className="text-xs bg-indigo-950/70 border border-indigo-700/60 rounded px-2 py-0.5 text-indigo-300">
                   Roughly equal · Group #{rec.tie_group + 1}

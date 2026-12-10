@@ -349,6 +349,8 @@ def _evaluate_ev(
         price_assumed=ev_row.price_assumed,
         claimed_range_km=ev_row.claimed_range_km,
         claimed_cycle=ev_row.claimed_cycle,
+        spec_source_url=ev_row.spec_source_url,
+        verified=bool(ev_row.verified),
         predicted_range=RangeQuantiles(
             p10=round(p10_range, 1),
             p50=round(p50_range, 1),

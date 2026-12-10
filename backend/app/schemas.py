@@ -132,6 +132,8 @@ class EVRecommendResult(BaseModel):
     price_assumed: bool
     claimed_range_km: float
     claimed_cycle: str
+    spec_source_url: Optional[str] = None
+    verified: bool = False
     predicted_range: RangeQuantiles
     verdict: Literal["Suitable", "Marginal", "Not suitable"]
     range_margin_km: float          # P10 conservative margin: R10 - Dr
@@ -212,6 +214,7 @@ class EVModelOut(BaseModel):
     claimed_range_km: float
     claimed_cycle: str
     spec_source_url: Optional[str] = None
+    verified: bool = False
     battery_capacity_kwh: float
     usable_battery_kwh: Optional[float] = None
     usable_battery_assumed: bool

@@ -264,18 +264,56 @@ class TestSeedLoaderDuplicates:
         original = seed_mod.SEED_CSV
         seed_mod.SEED_CSV = csv_file
         try:
-            inserted = seed_ev_models(db)
+            counts = seed_ev_models(db)
         finally:
             seed_mod.SEED_CSV = original
 
-        assert inserted == 1
+        assert counts["inserted"] == 1
+        assert counts["rejected"] == 1
         assert db.query(EVModel).count() == 1
 
-    def test_already_seeded_skips(self, db):
-        """If the table already has rows, seed_ev_models returns 0."""
-        _ev(db)
-        result = seed_ev_models(db)
-        assert result == 0
+    def test_upsert_inserts_new_updates_changed_and_skips_unchanged(self, tmp_path, db):
+        """seed_ev_models upserts by model_name and reports inserted/updated/unchanged counts."""
+        csv_header = (
+            "model_name,variant,body_type,seats,ex_showroom_price_lakh,price_date,"
+            "price_source_url,price_assumed,claimed_range_km,claimed_cycle,"
+            "spec_source_url,battery_capacity_kwh,usable_battery_kwh,"
+            "usable_battery_assumed,kerb_weight_kg,drag_coefficient,"
+            "drag_coefficient_assumed,frontal_area_m2,frontal_area_assumed,"
+            "motor_power_kw,drivetrain_eff_assumed,regen_eff_assumed,verified\n"
+        )
+        row1 = (
+            "Alpha EV,,hatchback,5,,,,true,300,MIDC,https://example.com/a,30,,true,"
+            "1300,0.30,true,2.30,true,80,true,true,false\n"
+        )
+        csv_file = tmp_path / "seed_upsert.csv"
+        csv_file.write_text(csv_header + row1, encoding="utf-8")
+
+        first = seed_ev_models(db, csv_path=csv_file)
+        assert first == {"inserted": 1, "updated": 0, "unchanged": 0, "rejected": 0}
+
+        # Re-run unchanged
+        second = seed_ev_models(db, csv_path=csv_file)
+        assert second == {"inserted": 0, "updated": 0, "unchanged": 1, "rejected": 0}
+
+        # Modify Alpha EV price/verified and add Beta EV
+        row1_updated = (
+            "Alpha EV,,hatchback,5,11.50,2026-10,https://example.com/price,false,300,MIDC,"
+            "https://example.com/a,30,,true,1300,0.30,true,2.30,true,80,true,true,true\n"
+        )
+        row2 = (
+            "Beta EV,LR,suv,5,,,,true,450,MIDC,https://example.com/b,50,,true,"
+            "1700,0.32,true,2.50,true,150,true,true,false\n"
+        )
+        csv_file.write_text(csv_header + row1_updated + row2, encoding="utf-8")
+
+        third = seed_ev_models(db, csv_path=csv_file)
+        assert third == {"inserted": 1, "updated": 1, "unchanged": 0, "rejected": 0}
+
+        alpha = db.query(EVModel).filter(EVModel.model_name == "Alpha EV").one()
+        assert alpha.ex_showroom_price_lakh == pytest.approx(11.50)
+        assert alpha.price_assumed is False
+        assert alpha.verified is True
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
