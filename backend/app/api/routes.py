@@ -229,6 +229,7 @@ async def recommend(req: RecommendRequest, db: Session = Depends(get_db)):
 def _predict_sync(req: PredictRequest, db: Session, route_info: dict) -> PredictResponse:
     """Blocking DB + physics + ML evaluation for POST /api/predict (runs in threadpool)."""
     from app.services.recommend_service import (
+        build_request_data_quality,
         _segments_from_route,
         _evaluate_ev,
         _predict_all_evs_vectorised,
@@ -279,10 +280,14 @@ def _predict_sync(req: PredictRequest, db: Session, route_info: dict) -> Predict
                 predicted_range=r.predicted_range,
                 verdict=r.verdict,
                 range_margin_km=r.range_margin_km,
+                range_margin_pct=r.range_margin_pct,
+                p50_margin_km=r.p50_margin_km,
+                p50_margin_pct=r.p50_margin_pct,
                 trip_energy_kwh=r.trip_energy_kwh,
                 energy_breakdown=r.energy_breakdown,
                 carbon=r.carbon,
                 warnings=r.warnings,
+                data_quality=r.data_quality,
             ))
         except Exception as exc:
             api_warnings.append(f"Could not evaluate {ev_row.model_name}: {exc}")
@@ -299,6 +304,8 @@ def _predict_sync(req: PredictRequest, db: Session, route_info: dict) -> Predict
     db.commit()
     db.refresh(scan)
 
+    req_data_quality = build_request_data_quality(route_info, ml_available=ml_available or not ml_warns)
+
     return PredictResponse(
         scan_id=scan.id,
         trip_distance_km=round(trip_distance_km, 2),
@@ -309,6 +316,7 @@ def _predict_sync(req: PredictRequest, db: Session, route_info: dict) -> Predict
         predictions=predictions,
         route_profile=route_info.get("profile", [])[:200],
         api_warnings=api_warnings,
+        data_quality=req_data_quality,
     )
 
 

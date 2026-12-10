@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field, model_validator
 
 DrivingStyle = Literal["aggressive", "normal", "calm"]
 BodyType = Literal["hatchback", "sedan", "compact_suv", "suv", "mpv"]
+RankBy = Literal["margin", "energy", "price"]
+DataQualityLevel = Literal["high", "medium", "low"]
 
 
 # ── Input schemas ─────────────────────────────────────────────────────────────
@@ -50,6 +52,7 @@ class RecommendRequest(BaseModel):
     price_min_lakh: Optional[float] = Field(None, ge=0)
     price_max_lakh: Optional[float] = Field(None, ge=0)
     body_type: Optional[BodyType] = None
+    rank_by: RankBy = "margin"
     # Advanced (optional)
     driving_style: DrivingStyle = "normal"
     num_passengers: int = Field(1, ge=1, le=7)
@@ -79,20 +82,29 @@ class EnergyTermBreakdown(BaseModel):
     total_wh_per_km: float
 
 
+class DataQualityNote(BaseModel):
+    """Confidence / data-quality summary for upstream API fallbacks or assumed EV specs."""
+    level: DataQualityLevel
+    note: str
+    reasons: list[str] = []
+
+
 class SuitabilityResult(BaseModel):
     """
-    Verdict logic (Phase 6):
+    Verdict logic:
       required_km = trip_distance × (2 if round_trip else 1) × (1 + reserve_pct/100)
-      Suitable    if p10_range >= required_km
-      Marginal    if p50_range >= required_km > p10_range
+      Suitable     if p10_range >= required_km
+      Marginal     if p50_range >= required_km > p10_range
       Not suitable if p50_range < required_km
+      M = (R10 - Dr) / Dr (conservative P10 margin)
     """
     verdict: Literal["Suitable", "Marginal", "Not suitable"]
     required_km: float
     p10_range_km: float
     p50_range_km: float
-    range_margin_km: float          # p50_range - required_km
-    range_margin_pct: float
+    range_margin_km: float          # p10_range - required_km
+    range_margin_pct: float         # (p10_range - required_km) / required_km * 100
+    p50_margin_km: Optional[float] = None
 
 
 class CarbonComparison(BaseModel):
@@ -115,21 +127,26 @@ class EVRecommendResult(BaseModel):
     variant: Optional[str] = None
     body_type: str
     ex_showroom_price_lakh: Optional[float] = None
+    price_date: Optional[str] = None
+    price_source_url: Optional[str] = None
     price_assumed: bool
     claimed_range_km: float
     claimed_cycle: str
     predicted_range: RangeQuantiles
     verdict: Literal["Suitable", "Marginal", "Not suitable"]
-    range_margin_km: float
-    range_margin_pct: float
+    range_margin_km: float          # P10 conservative margin: R10 - Dr
+    range_margin_pct: float         # P10 relative margin (%): (R10 - Dr) / Dr * 100
+    p50_margin_km: Optional[float] = None   # P50 expected margin: R50 - Dr
+    p50_margin_pct: Optional[float] = None  # P50 relative margin (%): (R50 - Dr) / Dr * 100
     trip_energy_kwh: float
     energy_wh_per_km: float
     trip_cost_inr: float
     energy_breakdown: EnergyTermBreakdown
     carbon: CarbonComparison
-    tie_group: Optional[int] = None   # EVs with margins within 5pp share a group
+    tie_group: Optional[int] = None   # EVs with P10 relative margins within 0.05 (5pp) share a group
     is_closest: bool = False          # True when no EV is Suitable and this is one of the 3 closest
     warnings: list[str] = []
+    data_quality: Optional[DataQualityNote] = None
 
 
 class RecommendResponse(BaseModel):
@@ -140,11 +157,13 @@ class RecommendResponse(BaseModel):
     elevation_gain_m: float
     elevation_loss_m: float
     required_km: float
+    rank_by: RankBy = "margin"
     feasible_count: int
     marginal_count: int = 0
     recommendations: list[EVRecommendResult]
     route_profile: list[dict] = []
     fallback_warnings: list[str] = []
+    data_quality: Optional[DataQualityNote] = None
 
 
 class EVPredictionResult(BaseModel):
@@ -154,11 +173,15 @@ class EVPredictionResult(BaseModel):
     claimed_range_km: float
     predicted_range: RangeQuantiles
     verdict: Literal["Suitable", "Marginal", "Not suitable"]
-    range_margin_km: float
+    range_margin_km: float          # P10 conservative margin: R10 - Dr
+    range_margin_pct: Optional[float] = None
+    p50_margin_km: Optional[float] = None
+    p50_margin_pct: Optional[float] = None
     trip_energy_kwh: float
     energy_breakdown: EnergyTermBreakdown
     carbon: CarbonComparison
     warnings: list[str] = []
+    data_quality: Optional[DataQualityNote] = None
 
 
 class PredictResponse(BaseModel):
@@ -171,6 +194,7 @@ class PredictResponse(BaseModel):
     predictions: list[EVPredictionResult]
     route_profile: list[dict] = []
     api_warnings: list[str] = []
+    data_quality: Optional[DataQualityNote] = None
 
 
 # ── EV model read schema ──────────────────────────────────────────────────────
@@ -182,9 +206,12 @@ class EVModelOut(BaseModel):
     body_type: str
     seats: int
     ex_showroom_price_lakh: Optional[float] = None
+    price_date: Optional[str] = None
+    price_source_url: Optional[str] = None
     price_assumed: bool
     claimed_range_km: float
     claimed_cycle: str
+    spec_source_url: Optional[str] = None
     battery_capacity_kwh: float
     usable_battery_kwh: Optional[float] = None
     usable_battery_assumed: bool

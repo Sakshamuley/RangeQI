@@ -91,8 +91,10 @@ Paired difference vs claimed-range baseline MAE (10,000 bootstrap resamples): **
 ## Ranking & Concurrency
 
 - **Verdict & counts**: `feasible_count` counts only `Suitable` EVs (`p10_range >= required_km`); `marginal_count` counts `Marginal` EVs (`p50_range >= required_km > p10_range`).
-- **Tie groups & tie-breaking**: EVs in the same suitability tier whose range margins differ by `< 0.05 km` share a `tie_group` ID ("Roughly equal" badge in the UI) and break ties by `trip_energy_kwh` ascending, then `ex_showroom_price_lakh` ascending (NULL prices last).
+- **Margins & ranking modes (`rank_by`)**: `range_margin_km` and `range_margin_pct` are computed from conservative **P10 range** matching the paper ($M = (R_{10} - D_r) / D_r$), with `p50_margin_km` / `p50_margin_pct` returned separately. `rank_by` supports `"margin"` (default), `"energy"` (trip energy ascending within `Suitable`), and `"price"` (price ascending, NULL last, within `Suitable`); `Marginal` and `Not suitable` always remain in their tiers.
+- **Tie groups & tie-breaking**: EVs in the same suitability tier whose P10 relative margins differ by `< 0.05` (`5%` of required distance) share a `tie_group` ID ("Roughly equal" badge in the UI) and break ties by `trip_energy_kwh` ascending, then `ex_showroom_price_lakh` ascending (NULL prices last).
 - **Empty / infeasible handling**: When no EV is `Suitable`, a warning banner is returned and the three EVs with largest margin are marked `is_closest=True` ("Closest option" in the UI).
+- **Data-quality notes**: Per-request `data_quality` flags upstream fallbacks (OSRM, Open-Elevation, OpenWeatherMap, ML fallback); per-EV `data_quality` and `warnings` flag assumed specs (`Cd`, frontal area, usable battery).
 - **Concurrency**: External HTTP calls (`OSRM`, elevation, weather) are awaited in async route handlers (`/api/recommend`, `/api/predict`) while blocking SQLite + simulation work executes via `run_in_threadpool` with vectorised batch prediction across candidate EVs.
 
 ---

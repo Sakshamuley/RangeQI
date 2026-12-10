@@ -13,6 +13,18 @@ import VerdictBadge from '../components/VerdictBadge'
 
 const VERDICT_ORDER = { Suitable: 0, Marginal: 1, 'Not suitable': 2 }
 
+const RANK_LABELS = {
+  margin: 'Conservative P10 margin',
+  energy: 'Trip energy (Suitable EVs)',
+  price:  'Ex-showroom price (Suitable EVs)',
+}
+
+const QUALITY_BADGE_STYLES = {
+  high:   'bg-emerald-950/60 border-emerald-700/50 text-emerald-300',
+  medium: 'bg-amber-950/60 border-amber-700/50 text-amber-300',
+  low:    'bg-amber-950/80 border-amber-600/60 text-amber-200',
+}
+
 function WarningBanner({ warnings }) {
   if (!warnings?.length) return null
   return (
@@ -69,14 +81,21 @@ function EVCard({ rec, required_km, showTieBadge }) {
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               {rec.claimed_range_km} km claimed ({rec.claimed_cycle})
-              {rec.ex_showroom_price_lakh
-                ? ` · ₹${rec.ex_showroom_price_lakh}L`
+              {rec.ex_showroom_price_lakh != null
+                ? ` · ₹${rec.ex_showroom_price_lakh}L${rec.price_date ? ` (${rec.price_date})` : ''}`
                 : rec.price_assumed
                 ? ' · price unpublished'
                 : ''}
             </p>
           </div>
-          <VerdictBadge verdict={rec.verdict} />
+          <div className="flex flex-col items-end gap-1.5">
+            <VerdictBadge verdict={rec.verdict} />
+            {rec.data_quality && (
+              <span className={`text-[10px] px-2 py-0.5 rounded border ${QUALITY_BADGE_STYLES[rec.data_quality.level] || QUALITY_BADGE_STYLES.medium}`}>
+                Spec confidence: {rec.data_quality.level}
+              </span>
+            )}
+          </div>
         </div>
 
         <RangeBand
@@ -86,12 +105,22 @@ function EVCard({ rec, required_km, showTieBadge }) {
         />
 
         <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-400">
-          <span className={marginColor}>
-            {rec.range_margin_km >= 0 ? '+' : ''}{rec.range_margin_km} km margin ({rec.range_margin_pct >= 0 ? '+' : ''}{rec.range_margin_pct}%)
+          <span className={marginColor} title="M = (R10 - Dr) / Dr">
+            P10 margin: {rec.range_margin_km >= 0 ? '+' : ''}{rec.range_margin_km} km ({rec.range_margin_pct >= 0 ? '+' : ''}{rec.range_margin_pct}%)
           </span>
+          {rec.p50_margin_km != null && (
+            <span className="text-slate-400">
+              P50 margin: {rec.p50_margin_km >= 0 ? '+' : ''}{rec.p50_margin_km} km
+              {rec.p50_margin_pct != null ? ` (${rec.p50_margin_pct >= 0 ? '+' : ''}${rec.p50_margin_pct}%)` : ''}
+            </span>
+          )}
           <span>Trip energy: {rec.trip_energy_kwh} kWh</span>
           <span>Est. cost: ₹{rec.trip_cost_inr} <span className="text-slate-600">(illustrative)</span></span>
         </div>
+
+        {rec.data_quality?.note && (
+          <p className="mt-2 text-xs text-slate-400">{rec.data_quality.note}</p>
+        )}
 
         {rec.warnings?.length > 0 && (
           <div className="mt-2 text-xs text-amber-300 space-y-0.5">
@@ -139,6 +168,8 @@ export default function ResultsPage() {
   const {
     recommendations,
     fallback_warnings,
+    data_quality,
+    rank_by = 'margin',
     feasible_count,
     marginal_count = 0,
     required_km,
@@ -165,12 +196,21 @@ export default function ResultsPage() {
           <h2 className="text-3xl font-bold">EV Suitability Results</h2>
           <p className="text-slate-400 text-sm mt-1">
             {feasible_count} suitable, {marginal_count} marginal of {recommendations.length} EV{recommendations.length !== 1 ? 's' : ''} evaluated
+            {' · '}Ranked by: <strong className="text-slate-200">{RANK_LABELS[rank_by] || rank_by}</strong>
           </p>
         </div>
         <Link to="/" className="text-sm text-rangeiq-500 hover:underline">← New search</Link>
       </div>
 
       <MetaBar data={data} />
+
+      {data_quality && (
+        <div className={`rounded-lg px-4 py-3 border text-xs ${QUALITY_BADGE_STYLES[data_quality.level] || QUALITY_BADGE_STYLES.medium}`}>
+          <strong className="uppercase tracking-wide mr-2">Route data confidence: {data_quality.level}</strong>
+          <span>{data_quality.note}</span>
+        </div>
+      )}
+
       <WarningBanner warnings={fallback_warnings} />
 
       {feasible_count === 0 && recommendations.length > 0 && (

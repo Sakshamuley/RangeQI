@@ -98,7 +98,7 @@ Traffic stops per km (assumed for Indian road classes): Urban (< 50 km/h) = 1.5,
 | `PETROL_KM_PER_L` | 15.0 km/L | Assumed average petrol baseline |
 | `GRID_EMISSION_KG_CO2_PER_KWH` | 0.72 kg CO₂ / kWh | CEA 2022 Indian national grid average |
 | `PETROL_EMISSION_KG_CO2_PER_L` | 2.31 kg CO₂ / L | Standard combustion emission factor |
-| `TIE_MARGIN_KM` | 0.05 km | Threshold for grouping roughly equal EVs |
+| `TIE_MARGIN_REL` | 0.05 (5% of required distance) | Threshold on relative P10 margin M = (R10 - Dr) / Dr for grouping roughly equal EVs |
 
 ---
 

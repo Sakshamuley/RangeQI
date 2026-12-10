@@ -1,29 +1,26 @@
 """
-Recommendation pipeline — Phase 5+6.
+Recommendation pipeline — Phase 5+6 -> Phase 1.1–1.3 correctness & consistency.
 
-Phase 5 changes:
-  - `recommend()` is now a plain sync function (FastAPI runs it in threadpool).
-    The async route handler awaits the external I/O separately, then calls this.
-  - All candidate EVs are predicted in one vectorised DataFrame call per model
-    (one predict() call per quantile model, not one per EV).
-  - SHAP is NOT computed here; it is deferred to an explicit /explain endpoint.
-
-Phase 6 changes:
-  - `feasible_count` counts only Suitable EVs; `marginal_count` added.
-  - Tie groups: EVs whose range_margin_km values differ by < TIE_MARGIN_KM
-    share a tie_group id (shown in UI).
-  - Tie-breaking within tier: trip_energy_kwh ascending, then price ascending
-    (null price last).
-  - If no EV is Suitable, return a message and mark the three closest as
-    is_closest=True.
+Key rules:
+  - `feasible_count` counts only Suitable EVs; `marginal_count` counts Marginal.
+  - Range margin is computed from conservative P10 range matching the paper:
+    M = (R10 - Dr) / Dr; `p50_margin_km` / `p50_margin_pct` are returned separately.
+  - Tie groups: EVs in the same tier whose relative P10 margins differ by less
+    than TIE_MARGIN_REL (0.05 = 5% of required distance) share a `tie_group` id.
+  - `rank_by`: "margin" (default), "energy", or "price". Within Suitable, "energy"
+    sorts by trip_energy_kwh ascending and "price" by ex-showroom price ascending
+    (null last). Marginal and Not suitable keep their tiers.
+  - If no EV is Suitable, mark the three closest by margin as `is_closest=True`.
+  - Per-request and per-EV `data_quality` notes surface upstream API fallbacks
+    and assumed EV physics specs (Cd, frontal area, usable battery).
 
 Key constants (honest assumptions):
-  ELECTRICITY_PRICE_INR_PER_KWH  Rs 8 per kWh (representative Indian charging cost; assumed)
-  PETROL_PRICE_INR_PER_L         Rs 100 per litre (approximate; assumed)
-  PETROL_FUEL_EFFICIENCY_KM_PER_L 15 km/l (assumed average)
+  ELECTRICITY_PRICE_INR_PER_KWH        Rs 8 per kWh (assumed public charging)
+  PETROL_PRICE_INR_PER_L               Rs 100 per litre (approximate)
+  PETROL_KM_PER_L                      15 km/l (assumed average petrol car)
   GRID_EMISSION_FACTOR_KG_CO2_PER_KWH  0.72 (CEA 2022 national grid average)
-  PETROL_EMISSION_KG_CO2_PER_L   2.31 (combustion; well-known constant)
-  TIE_MARGIN_KM                  0.05 km (tie-group threshold; spec says "0.05")
+  PETROL_EMISSION_KG_CO2_PER_L         2.31 (combustion; IPCC standard)
+  TIE_MARGIN_REL                       0.05 (5% of required distance)
 """
 
 from __future__ import annotations
@@ -42,9 +39,11 @@ from app.models import BODY_TYPES, EVModel, PredictionScan
 from app.physics_config import PhysicsConfig
 from app.schemas import (
     CarbonComparison,
+    DataQualityNote,
     EVRecommendResult,
     EnergyTermBreakdown,
     RangeQuantiles,
+    RankBy,
     RecommendRequest,
     RecommendResponse,
 )
@@ -62,8 +61,8 @@ PETROL_KM_PER_L                  = 15.0   # km/l -- assumed average petrol car
 GRID_EMISSION_KG_CO2_PER_KWH     = 0.72   # CEA 2022 national average
 PETROL_EMISSION_KG_CO2_PER_L     = 2.31   # combustion (IPCC standard)
 
-# Phase 6 tie-group threshold
-TIE_MARGIN_KM = 0.05   # EVs whose margins differ by < this share a tie_group
+# Tie-group threshold: relative margin difference (5% of required distance)
+TIE_MARGIN_REL = 0.05
 
 # Calibrated config loaded from data/calibrated_params.json at import time.
 def _load_calib_config() -> PhysicsConfig:
@@ -171,6 +170,71 @@ def _ev_to_feature_row(
     }
 
 
+def build_ev_data_quality(ev_row: EVModel) -> tuple[list[str], DataQualityNote]:
+    """Return human-readable warnings and structured data-quality summary for one EV."""
+    ev_warnings: list[str] = []
+    reasons: list[str] = []
+
+    if ev_row.drag_coefficient_assumed:
+        ev_warnings.append(f"Cd for {ev_row.model_name} is assumed (not published)")
+        reasons.append("drag coefficient (Cd) assumed")
+    if ev_row.frontal_area_assumed:
+        ev_warnings.append(f"Frontal area for {ev_row.model_name} is assumed (not published)")
+        reasons.append("frontal area assumed")
+    if ev_row.usable_battery_assumed:
+        ev_warnings.append(f"Usable battery for {ev_row.model_name} is assumed (0.95 × nominal)")
+        reasons.append("usable battery assumed (0.95 × nominal)")
+
+    if not reasons:
+        dq = DataQualityNote(
+            level="high",
+            note="Key physics specs (Cd, frontal area, usable battery) are from published sources.",
+            reasons=[],
+        )
+    elif len(reasons) >= 3:
+        dq = DataQualityNote(
+            level="low",
+            note=f"Estimated specs for {ev_row.model_name}: {', '.join(reasons)}.",
+            reasons=reasons,
+        )
+    else:
+        dq = DataQualityNote(
+            level="medium",
+            note=f"Partially assumed specs for {ev_row.model_name}: {', '.join(reasons)}.",
+            reasons=reasons,
+        )
+    return ev_warnings, dq
+
+
+def build_request_data_quality(
+    route_info: dict,
+    ml_available: bool = True,
+) -> DataQualityNote:
+    """Return structured confidence / data-quality note for the request's route inputs."""
+    reasons: list[str] = []
+    if route_info.get("route_fallback"):
+        reasons.append("OSRM routing unavailable (straight-line × 1.3 fallback used)")
+    if route_info.get("elevation_fallback"):
+        reasons.append("Open-Elevation unavailable (flat 0 m gradient fallback used)")
+    if route_info.get("weather_fallback"):
+        reasons.append("OpenWeatherMap unavailable (seasonal temperature fallback used)")
+    if not ml_available:
+        reasons.append("ML quantile models unavailable (±15% physics fallback used)")
+
+    if not reasons:
+        return DataQualityNote(
+            level="high",
+            note="Live OSRM route, elevation profile, and weather fetched with ML quantile band.",
+            reasons=[],
+        )
+    level = "medium" if len(reasons) == 1 else "low"
+    return DataQualityNote(
+        level=level,
+        note=f"Fallbacks active ({len(reasons)}): {'; '.join(reasons)}.",
+        reasons=reasons,
+    )
+
+
 def _evaluate_ev(
     ev_row: EVModel,
     segments: list[SegmentData],
@@ -249,8 +313,12 @@ def _evaluate_ev(
     p90_range = phys_range_km(ev, ml_p10)   # optimistic
 
     verd = _verdict(p10_range, p50_range, required_km)
-    margin_km  = round(p50_range - required_km, 1)
-    margin_pct = round(margin_km / max(required_km, 1.0) * 100, 1)
+    denom_km = max(required_km, 1.0)
+    # Paper margin: M = (R10 - Dr) / Dr from conservative P10 range
+    p10_margin_km  = round(p10_range - required_km, 1)
+    p10_margin_pct = round((p10_range - required_km) / denom_km * 100.0, 1)
+    p50_margin_km  = round(p50_range - required_km, 1)
+    p50_margin_pct = round((p50_range - required_km) / denom_km * 100.0, 1)
 
     # ── Energy and cost ───────────────────────────────────────────────────────
     wh_per_km       = phys_result.total_wh_per_km
@@ -268,11 +336,7 @@ def _evaluate_ev(
         total_wh_per_km=phys_result.total_wh_per_km,
     )
 
-    ev_warnings: list[str] = []
-    if ev_row.drag_coefficient_assumed:
-        ev_warnings.append(f"Cd for {ev_row.model_name} is assumed (not published)")
-    if ev_row.usable_battery_assumed:
-        ev_warnings.append(f"Usable battery for {ev_row.model_name} is assumed (0.95 × nominal)")
+    ev_warnings, ev_data_quality = build_ev_data_quality(ev_row)
 
     return EVRecommendResult(
         ev_model_id=ev_row.id,
@@ -280,6 +344,8 @@ def _evaluate_ev(
         variant=ev_row.variant,
         body_type=ev_row.body_type,
         ex_showroom_price_lakh=ev_row.ex_showroom_price_lakh,
+        price_date=ev_row.price_date,
+        price_source_url=ev_row.price_source_url,
         price_assumed=ev_row.price_assumed,
         claimed_range_km=ev_row.claimed_range_km,
         claimed_cycle=ev_row.claimed_cycle,
@@ -289,14 +355,17 @@ def _evaluate_ev(
             p90=round(p90_range, 1),
         ),
         verdict=verd,
-        range_margin_km=margin_km,
-        range_margin_pct=margin_pct,
+        range_margin_km=p10_margin_km,
+        range_margin_pct=p10_margin_pct,
+        p50_margin_km=p50_margin_km,
+        p50_margin_pct=p50_margin_pct,
         trip_energy_kwh=trip_energy_kwh,
         energy_wh_per_km=round(wh_per_km, 2),
         trip_cost_inr=trip_cost_inr,
         energy_breakdown=breakdown,
         carbon=_carbon(trip_energy_kwh, trip_distance_km),
         warnings=ev_warnings,
+        data_quality=ev_data_quality,
     )
 
 
@@ -375,44 +444,76 @@ def _predict_all_evs_vectorised(
     return p10s, p50s, p90s, True, warnings
 
 
-# ── Phase 6: Tie-group assignment and sorting ─────────────────────────────────
+# ── Phase 1 / Phase 6: Tie-group assignment and sorting ───────────────────────
 
-def _assign_tie_groups(results: list[EVRecommendResult]) -> list[EVRecommendResult]:
+def _assign_tie_groups(
+    results: list[EVRecommendResult],
+    required_km: float | None = None,
+) -> list[EVRecommendResult]:
     """
-    Group EVs whose range_margin_km differ by < TIE_MARGIN_KM.
-    Assign sequential tie_group id (0-based) within each suitability tier.
+    Group EVs whose P10 relative margins differ by < TIE_MARGIN_REL (0.05 = 5% of
+    required distance).  Assign sequential tie_group id (0-based) within each tier.
     """
     if not results:
         return results
 
-    # Sort by tier, then margin descending
-    results = sorted(results, key=lambda r: (TIER_ORDER[r.verdict], -r.range_margin_km))
+    # Sort by tier, then P10 margin descending
+    results = sorted(
+        results,
+        key=lambda r: (TIER_ORDER[r.verdict], -r.range_margin_km, -r.range_margin_pct),
+    )
+
+    def _rel_margin(res: EVRecommendResult) -> float:
+        if required_km is not None and required_km > 0:
+            return res.range_margin_km / required_km
+        return res.range_margin_pct / 100.0
 
     group_id = 0
-    # First result is anchor for group 0
-    results[0] = results[0].model_copy(update={"tie_group": group_id})
+    anchor = results[0]
+    anchor_rel = _rel_margin(anchor)
+    results[0] = anchor.model_copy(update={"tie_group": group_id})
 
     for i in range(1, len(results)):
-        prev = results[i - 1]
         curr = results[i]
-        # New tier always starts new group
-        if curr.verdict != prev.verdict:
+        curr_rel = _rel_margin(curr)
+        # New tier or relative margin difference >= TIE_MARGIN_REL starts a new group
+        if curr.verdict != anchor.verdict or abs(curr_rel - anchor_rel) >= TIE_MARGIN_REL:
             group_id += 1
-        elif abs(curr.range_margin_km - prev.range_margin_km) >= TIE_MARGIN_KM:
-            group_id += 1
+            anchor = curr
+            anchor_rel = curr_rel
         results[i] = curr.model_copy(update={"tie_group": group_id})
 
     return results
 
 
-def _sort_with_tiebreak(results: list[EVRecommendResult]) -> list[EVRecommendResult]:
+def _sort_with_tiebreak(
+    results: list[EVRecommendResult],
+    rank_by: RankBy = "margin",
+) -> list[EVRecommendResult]:
     """
-    Sort by: suitability tier, tie_group descending margin, then
-    within tie group: trip_energy_kwh ascending, then price ascending (null last).
+    Sort by suitability tier (Suitable -> Marginal -> Not suitable), then:
+      - rank_by == "margin": tie_group, trip_energy_kwh asc, price asc (null last)
+      - rank_by == "energy": within Suitable -> trip_energy_kwh asc (tie-break margin desc, price asc);
+        Marginal / Not suitable keep tier ordering by margin/tiebreak.
+      - rank_by == "price": within Suitable -> ex_showroom_price_lakh asc (null last, then energy asc);
+        Marginal / Not suitable keep tier ordering by margin/tiebreak.
     """
     def sort_key(r: EVRecommendResult):
+        tier = TIER_ORDER[r.verdict]
+        price_missing = r.ex_showroom_price_lakh is None
         price = r.ex_showroom_price_lakh if r.ex_showroom_price_lakh is not None else float("inf")
-        return (TIER_ORDER[r.verdict], r.tie_group, r.trip_energy_kwh, price)
+        if r.verdict == "Suitable" and rank_by == "energy":
+            return (tier, 0, r.trip_energy_kwh, -r.range_margin_km, price, r.model_name)
+        if r.verdict == "Suitable" and rank_by == "price":
+            return (tier, 0, int(price_missing), price, r.trip_energy_kwh, -r.range_margin_km, r.model_name)
+        return (
+            tier,
+            1,
+            r.tie_group if r.tie_group is not None else 0,
+            r.trip_energy_kwh,
+            price,
+            r.model_name,
+        )
 
     return sorted(results, key=sort_key)
 
@@ -441,13 +542,14 @@ def recommend(
     route_info: dict | None = None,
 ) -> RecommendResponse:
     """
-    Full recommendation pipeline (Phase 5+6, sync).
+    Full recommendation pipeline (sync).
 
     route_info may be pre-fetched by the async route handler (which awaited
     the external I/O).  If None, it is fetched synchronously (fallback for tests).
 
-    Returns a RecommendResponse with all EVs sorted by suitability then
-    tie_group then tie-breaking rules.  Never raises — fallbacks are warnings.
+    Returns a RecommendResponse with all EVs sorted by suitability tier then
+    ranking mode (`rank_by`: margin, energy, or price) and tie-breaking rules.
+    Never raises — fallbacks are surfaced as warnings + data_quality notes.
     """
     import asyncio  # noqa: PLC0415
 
@@ -480,17 +582,19 @@ def recommend(
     if req.body_type:
         q = q.filter(EVModel.body_type == req.body_type)
     evs = q.order_by(EVModel.model_name).all()
+    candidate_count_before_price = len(evs)
 
     null_price_excluded = 0
-    if req.price_min_lakh is not None or req.price_max_lakh is not None:
+    price_filter_active = req.price_min_lakh is not None or req.price_max_lakh is not None
+    if price_filter_active:
         filtered = []
         for ev in evs:
             if ev.ex_showroom_price_lakh is None:
                 null_price_excluded += 1
                 continue
-            if req.price_min_lakh and ev.ex_showroom_price_lakh < req.price_min_lakh:
+            if req.price_min_lakh is not None and ev.ex_showroom_price_lakh < req.price_min_lakh:
                 continue
-            if req.price_max_lakh and ev.ex_showroom_price_lakh > req.price_max_lakh:
+            if req.price_max_lakh is not None and ev.ex_showroom_price_lakh > req.price_max_lakh:
                 continue
             filtered.append(ev)
         evs = filtered
@@ -538,16 +642,18 @@ def recommend(
             "No EV could be evaluated. Check that all required physics specs are populated."
         )
     elif not evs:
-        fallback_warnings.append(
-            "No EVs match the given filters. "
-            "Note: all prices are currently NULL; price filters exclude all EVs."
-        )
+        if price_filter_active and candidate_count_before_price > 0 and null_price_excluded == candidate_count_before_price:
+            fallback_warnings.append(
+                "No EVs match the given filters because all candidate EVs currently have NULL prices."
+            )
+        else:
+            fallback_warnings.append("No EVs match the given filters.")
 
-    # ── 5. Phase 6: Assign tie groups then sort ───────────────────────────────
-    results = _assign_tie_groups(results)
-    results = _sort_with_tiebreak(results)
+    # ── 5. Assign tie groups then sort ────────────────────────────────────────
+    results = _assign_tie_groups(results, required_km=required_km)
+    results = _sort_with_tiebreak(results, rank_by=req.rank_by)
 
-    # ── 6. Phase 6: Counts and closest EVs ───────────────────────────────────
+    # ── 6. Counts and closest EVs ─────────────────────────────────────────────
     feasible_count  = sum(1 for r in results if r.verdict == "Suitable")
     marginal_count  = sum(1 for r in results if r.verdict == "Marginal")
 
@@ -573,6 +679,7 @@ def recommend(
     db.refresh(scan)
 
     route_profile = route_info.get("profile", [])
+    req_data_quality = build_request_data_quality(route_info, ml_available=ml_available or not ev_ml_warns)
 
     return RecommendResponse(
         scan_id=scan.id,
@@ -582,9 +689,11 @@ def recommend(
         elevation_gain_m=round(route_info["elevation_gain_m"], 1),
         elevation_loss_m=round(route_info["elevation_loss_m"], 1),
         required_km=required_km,
+        rank_by=req.rank_by,
         feasible_count=feasible_count,
         marginal_count=marginal_count,
         recommendations=results,
         route_profile=route_profile[:200],
         fallback_warnings=fallback_warnings,
+        data_quality=req_data_quality,
     )

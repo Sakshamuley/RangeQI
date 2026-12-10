@@ -4,12 +4,17 @@
  * Primary flow: user types place names → geocoded → POST /api/recommend → ranked results.
  * No EV model pre-selection: the backend shortlists and ranks all EVs.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { geocode, recommend } from '../api/client'
+import { geocode, getEVModels, recommend } from '../api/client'
 
 const BODY_TYPES  = ['', 'hatchback', 'sedan', 'compact_suv', 'suv', 'mpv']
 const BODY_LABELS = ['Any body type', 'Hatchback', 'Sedan', 'Compact SUV', 'SUV', 'MPV']
+const RANK_MODES  = [
+  { value: 'margin', label: 'Conservative range margin (P10)' },
+  { value: 'energy', label: 'Lowest trip energy (Suitable EVs)' },
+  { value: 'price',  label: 'Lowest price (Suitable EVs)' },
+]
 const STYLES      = ['calm', 'normal', 'aggressive']
 
 function GeocodeInput({ label, value, onChange, placeholder }) {
@@ -71,10 +76,12 @@ export default function InputPage() {
   const [origin, setOrigin] = useState(null)
   const [dest,   setDest]   = useState(null)
 
-  // Filters
+  // Filters & ranking
   const [bodyType,     setBodyType]     = useState('')
   const [priceMin,     setPriceMin]     = useState('')
   const [priceMax,     setPriceMax]     = useState('')
+  const [rankBy,       setRankBy]       = useState('margin')
+  const [priceStats,   setPriceStats]   = useState(null)
 
   // Driving profile
   const [drivingStyle,   setDrivingStyle]   = useState('normal')
@@ -86,6 +93,18 @@ export default function InputPage() {
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [loading,  setLoading]  = useState(false)
   const [error,    setError]    = useState('')
+
+  useEffect(() => {
+    let active = true
+    getEVModels()
+      .then((models) => {
+        if (!active || !Array.isArray(models)) return
+        const nullPriceCount = models.filter(m => m.ex_showroom_price_lakh == null).length
+        setPriceStats({ total: models.length, nullPriceCount })
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -101,6 +120,7 @@ export default function InputPage() {
           start_lat: origin.lat, start_lon: origin.lon,
           end_lat:   dest.lat,   end_lon:   dest.lon,
         },
+        rank_by:        rankBy,
         driving_style:  drivingStyle,
         num_passengers: numPassengers,
         ac_on:          acOn,
@@ -170,6 +190,17 @@ export default function InputPage() {
             </select>
           </div>
 
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Rank Suitable EVs by</label>
+            <select
+              value={rankBy}
+              onChange={e => setRankBy(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm"
+            >
+              {RANK_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </select>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs text-slate-400 mb-1">Min price (₹ lakh)</label>
@@ -184,10 +215,13 @@ export default function InputPage() {
                 className="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm" />
             </div>
           </div>
-          <p className="text-xs text-amber-400">
-            Note: ex-showroom prices for all EVs are currently unpublished in our database.
-            Price filters will exclude all results and show a warning.
-          </p>
+          {priceStats && priceStats.nullPriceCount > 0 && (
+            <p className="text-xs text-amber-400">
+              {priceStats.nullPriceCount === priceStats.total
+                ? `Note: ex-showroom prices for all ${priceStats.total} EVs are currently unpublished in our database. Price filters will exclude all results and show a warning.`
+                : `Note: ex-showroom prices are unpublished for ${priceStats.nullPriceCount} of ${priceStats.total} EVs in our database. Price filters exclude EVs without a published price and show a warning.`}
+            </p>
+          )}
         </div>
 
         {/* ── Driving profile ── */}

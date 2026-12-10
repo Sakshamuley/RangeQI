@@ -530,22 +530,89 @@ class TestPhase6Ranking:
         assert isinstance(data["marginal_count"], int)
 
     def test_tie_groups_assigned(self):
-        """EVs within TIE_MARGIN_KM of each other share a tie_group."""
-        from app.services.recommend_service import _assign_tie_groups, TIE_MARGIN_KM
+        """EVs whose P10 relative margins differ by < TIE_MARGIN_REL (0.05) share a tie_group."""
+        from app.services.recommend_service import _assign_tie_groups, TIE_MARGIN_REL
+        assert TIE_MARGIN_REL == pytest.approx(0.05)
         results = [
-            self._make_ev_result("Suitable", 10.0, ev_id=1),
-            self._make_ev_result("Suitable", 10.02, ev_id=2),   # within 0.05
-            self._make_ev_result("Suitable", 20.0, ev_id=3),    # separate group
+            self._make_ev_result("Suitable", 20.0, ev_id=1),    # 20 / 200 = 10.0%
+            self._make_ev_result("Suitable", 28.0, ev_id=2),    # 28 / 200 = 14.0% (diff 4.0% < 5%)
+            self._make_ev_result("Suitable", 45.0, ev_id=3),    # 45 / 200 = 22.5% (diff vs anchor >= 5%)
         ]
-        results = _assign_tie_groups(results)
-        # Sort by tie_group and margin to verify grouping
+        results = _assign_tie_groups(results, required_km=200.0)
         by_id = {r.ev_model_id: r for r in results}
         assert by_id[1].tie_group == by_id[2].tie_group, (
-            "EVs within TIE_MARGIN_KM should share tie_group"
+            "EVs within 5% of required_km should share tie_group"
         )
         assert by_id[3].tie_group != by_id[1].tie_group, (
-            "EV with margin 20.0 should be in a different tie_group"
+            "EV differing by >= 5% of required_km should be in a different tie_group"
         )
+
+    def test_tie_threshold_scales_with_required_distance(self):
+        """Relative threshold (0.05 * required_km) depends on required distance, not fixed 0.05 km."""
+        from app.services.recommend_service import _assign_tie_groups
+        # Gap of 6 km: < 5% of 200 km (10 km) -> same group; >= 5% of 100 km (5 km) -> different groups
+        ev_a = self._make_ev_result("Suitable", 16.0, ev_id=1)
+        ev_b = self._make_ev_result("Suitable", 10.0, ev_id=2)
+
+        grouped_long = {r.ev_model_id: r.tie_group for r in _assign_tie_groups([ev_a, ev_b], required_km=200.0)}
+        grouped_short = {r.ev_model_id: r.tie_group for r in _assign_tie_groups([ev_a, ev_b], required_km=100.0)}
+        assert grouped_long[1] == grouped_long[2]
+        assert grouped_short[1] != grouped_short[2]
+
+    def test_p10_margin_matches_paper_and_p50_separate(self, db):
+        """range_margin_km/pct use P10 conservative range; p50_margin_km/pct are reported separately."""
+        ev_row = db.query(EVModel).filter(EVModel.model_name == "Tata Nexon EV 45 kWh").first()
+        segs = [SegmentData(gradient=0.0, length_m=7500.0)] * 20
+        route_info = dict(MOCK_ROUTE_INFO)
+
+        class _Req:
+            driving_style = "normal"
+            num_passengers = 2
+            ac_on = True
+            round_trip = False
+
+        required_km = 200.0
+        with patch("app.services.recommend_service._get_predictor") as mock_pred:
+            mock_pred.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+            result = _evaluate_ev(
+                ev_row, segs, route_info, _Req(),
+                required_km=required_km, trip_distance_km=150.0, warnings_out=[],
+            )
+        expected_p10_margin = round(result.predicted_range.p10 - required_km, 1)
+        expected_p10_pct = round((result.predicted_range.p10 - required_km) / required_km * 100.0, 1)
+        expected_p50_margin = round(result.predicted_range.p50 - required_km, 1)
+
+        assert result.range_margin_km == pytest.approx(expected_p10_margin, abs=0.2)
+        assert result.range_margin_pct == pytest.approx(expected_p10_pct, abs=0.2)
+        assert result.p50_margin_km == pytest.approx(expected_p50_margin, abs=0.2)
+        assert result.p50_margin_km > result.range_margin_km
+
+    def test_rank_by_energy_within_suitable_keeps_tiers(self):
+        """rank_by='energy' sorts Suitable EVs by trip_energy_kwh ascending; Marginal/Not suitable keep tiers."""
+        from app.services.recommend_service import _assign_tie_groups, _sort_with_tiebreak
+        results = [
+            self._make_ev_result("Suitable", 60.0, trip_energy_kwh=25.0, price=30.0, ev_id=1),
+            self._make_ev_result("Suitable", 20.0, trip_energy_kwh=14.0, price=20.0, ev_id=2),
+            self._make_ev_result("Marginal", -2.0, trip_energy_kwh=10.0, price=10.0, ev_id=3),
+            self._make_ev_result("Not suitable", -30.0, trip_energy_kwh=9.0, price=8.0, ev_id=4),
+        ]
+        results = _assign_tie_groups(results, required_km=200.0)
+        sorted_res = _sort_with_tiebreak(results, rank_by="energy")
+        assert [r.ev_model_id for r in sorted_res] == [2, 1, 3, 4]
+
+    def test_rank_by_price_within_suitable_null_last_and_keeps_tiers(self):
+        """rank_by='price' sorts Suitable EVs by price asc (null last); Marginal/Not suitable keep tiers."""
+        from app.services.recommend_service import _assign_tie_groups, _sort_with_tiebreak
+        results = [
+            self._make_ev_result("Suitable", 50.0, trip_energy_kwh=20.0, price=None, ev_id=1),
+            self._make_ev_result("Suitable", 40.0, trip_energy_kwh=18.0, price=24.0, ev_id=2),
+            self._make_ev_result("Suitable", 15.0, trip_energy_kwh=22.0, price=15.0, ev_id=3),
+            self._make_ev_result("Marginal", -2.0, trip_energy_kwh=12.0, price=9.0, ev_id=4),
+            self._make_ev_result("Not suitable", -25.0, trip_energy_kwh=10.0, price=7.0, ev_id=5),
+        ]
+        results = _assign_tie_groups(results, required_km=200.0)
+        sorted_res = _sort_with_tiebreak(results, rank_by="price")
+        assert [r.ev_model_id for r in sorted_res] == [3, 2, 1, 4, 5]
 
     def test_different_tiers_different_groups(self):
         """EVs in different verdict tiers always get different tie_group."""
@@ -699,3 +766,91 @@ class TestPhase6Ranking:
             }).json()
         assert abs(round_trip["required_km"] - 2 * one_way["required_km"]) < 0.2
         assert round_trip["feasible_count"] <= one_way["feasible_count"]
+
+    def test_price_filter_with_published_prices_returns_matching_and_warns_null(self, client, db):
+        """When some EVs have published prices, price filter returns matching priced EVs and excludes nulls with warning."""
+        nexon = db.query(EVModel).filter(EVModel.model_name == "Tata Nexon EV 45 kWh").first()
+        harrier = db.query(EVModel).filter(EVModel.model_name == "Tata Harrier EV AWD").first()
+        nexon.ex_showroom_price_lakh = 16.99
+        nexon.price_date = "2026-10"
+        nexon.price_source_url = "https://example.com/nexon"
+        nexon.price_assumed = False
+        harrier.ex_showroom_price_lakh = 28.99
+        harrier.price_assumed = False
+        db.commit()
+
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0], [135.0], [165.0], True, [])):
+            resp = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "price_min_lakh": 15.0,
+                "price_max_lakh": 20.0,
+            })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert [r["model_name"] for r in data["recommendations"]] == ["Tata Nexon EV 45 kWh"]
+        assert data["recommendations"][0]["price_assumed"] is False
+        assert data["recommendations"][0]["price_date"] == "2026-10"
+        assert any("excluded from price filter" in w.lower() for w in data["fallback_warnings"])
+
+    def test_recommend_endpoint_rank_by_price_and_energy(self, client, db):
+        """POST /api/recommend honours rank_by='price' and 'energy' within Suitable tier."""
+        comet = db.query(EVModel).filter(EVModel.model_name == "MG Comet EV").first()
+        nexon = db.query(EVModel).filter(EVModel.model_name == "Tata Nexon EV 45 kWh").first()
+        harrier = db.query(EVModel).filter(EVModel.model_name == "Tata Harrier EV AWD").first()
+        comet.ex_showroom_price_lakh = 8.0
+        nexon.ex_showroom_price_lakh = 16.0
+        harrier.ex_showroom_price_lakh = 28.0
+        db.commit()
+
+        short_route = {**MOCK_ROUTE_INFO, "distance_km": 40.0}  # all 3 Suitable
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=short_route)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+            by_price = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "rank_by": "price",
+            }).json()
+            by_energy = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "rank_by": "energy",
+            }).json()
+
+        assert by_price["rank_by"] == "price"
+        assert [r["model_name"] for r in by_price["recommendations"]] == [
+            "MG Comet EV", "Tata Nexon EV 45 kWh", "Tata Harrier EV AWD"
+        ]
+        assert by_energy["rank_by"] == "energy"
+        energies = [r["trip_energy_kwh"] for r in by_energy["recommendations"]]
+        assert energies == sorted(energies)
+
+    def test_data_quality_notes_for_fallbacks_and_assumed_specs(self, client, db):
+        """Response and EVs include structured data_quality notes for fallbacks and assumed specs."""
+        route_with_fallbacks = {
+            **MOCK_ROUTE_INFO,
+            "fallback_warnings": [
+                "OSRM unavailable; straight-line × 1.3 estimate used.",
+                "Weather unavailable; seasonal average used.",
+            ],
+            "route_fallback": True,
+            "elevation_fallback": False,
+            "weather_fallback": True,
+        }
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=route_with_fallbacks)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+            resp = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+            })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["data_quality"]["level"] == "low"
+        assert len(data["data_quality"]["reasons"]) == 2
+        ev_dq = data["recommendations"][0]["data_quality"]
+        assert ev_dq["level"] == "low"
+        assert len(ev_dq["reasons"]) == 3
+        assert any("area" in w.lower() for w in data["recommendations"][0]["warnings"])
