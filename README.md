@@ -32,10 +32,25 @@ cp .env.example .env   # optional OPENWEATHER_API_KEY
 uvicorn app.main:app --reload --port 8000
 ```
 
-On startup the backend:
-1. Initialises `data/rangeiq.db` (SQLite with WAL mode, `busy_timeout=5000`, `pool_size=20`, `max_overflow=20`, `pool_timeout=10`, `pool_pre_ping=True`; baseline schema managed under `backend/alembic/`) and upserts **16 Indian EV models** keyed by `model_name` from `backend/data/ev_models_seed.csv` (the single source of truth for EV physics specs, prices, and provenance metadata including `spec_source_url`, `price_source_url`, `price_date`, and `verified`).
-2. Loads pre-trained ML artifacts from repository-root `models/` (`quantile_models.joblib`, `best_model.joblib`, `conformal_thresholds.json`). Only if those files are missing does it regenerate **4,800 synthetic training rows** (`data/training_data.csv`) and train **HistGradientBoosting quantile models** (`tau = 0.10, 0.50, 0.90` with pinball loss and `GroupKFold(4)` by EV, ratio target `r = e_MC / e_0`, and conformal QR thresholds `alpha = 0.20` / `0.10`), comparing all methods in `data/benchmark_results.json`.
-3. Runs calibration + leave-one-out + bootstrap CIs + MC/ML band coverage on **16 Autocar India road-test cases**, writing `data/calibrated_params.json` and `data/validation_results.json`.
+On startup the backend (`< 2s` typical):
+1. Initialises `data/rangeiq.db` (SQLite with WAL mode, `busy_timeout=5000`, `pool_size=20`, `max_overflow=20`, `pool_timeout=10`, `pool_pre_ping=True`; schema migrations under `backend/alembic/`) and upserts **16 Indian EV models** keyed by `model_name` from `backend/data/ev_models_seed.csv`.
+2. Loads pre-trained ML artifacts from repository-root `models/` (`quantile_models.joblib`, `best_model.joblib`, `conformal_thresholds.json`, `model_metadata.json`). Startup never runs training or full validation; if artifacts are missing or stale (versus `EV_SPECS` or `calibrated_params.json`), it logs a warning and serves the documented `±15%` physics fallback.
+
+### Offline Pipeline CLI
+
+```bash
+cd backend
+python -m app.cli seed            # upsert ev_models from ev_models_seed.csv
+python -m app.cli validate        # calibration, LOO, bootstrap CIs, band coverage
+python -m app.cli generate-data   # Monte Carlo synthetic training_data.csv
+python -m app.cli train           # train quantile models + save model_metadata.json
+python -m app.cli all             # run seed -> validate -> generate-data -> train
+```
+
+### Health & Scan Provenance
+
+- `GET /api/health` checks SQLite health, model loaded/ready/version, staleness vs `EV_SPECS` and `calibrated_params.json`, and passive last-known status of `osrm`, `elevation`, and `weather` (zero blocking network calls).
+- Every persisted scan (`PredictionScan`, shown via `/api/history` and `/api/scan/{id}`) stores the active `model_version` and `calibrated_params` snapshot.
 
 > **Model artifacts location**: Root `models/` is the single canonical artifact directory (used by `train.py`, `predict.py`, and `main.py`). Legacy `backend/models/` is ignored and unused.
 >

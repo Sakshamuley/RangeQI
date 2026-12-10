@@ -73,6 +73,8 @@ async def fetch_temperature(
             )
             temp = float(data["main"]["temp"])
             logger.info("OpenWeatherMap: %.1f °C at (%.3f, %.3f)", temp, lat, lon)
+            from app.services.service_status import record_service_status
+            record_service_status("weather", "ok", f"OpenWeatherMap reading {round(temp, 1)} C")
             return {
                 "temperature_c": round(temp, 1),
                 "api_used": True,
@@ -92,6 +94,8 @@ async def fetch_temperature(
             "(set the key in backend/.env for live data)."
         )
 
+    from app.services.service_status import record_service_status
+    record_service_status("weather", "degraded", reason)
     temp = SEASON_TEMPS.get(season, DEFAULT_TEMPERATURE_C)
     return {
         "temperature_c": temp,

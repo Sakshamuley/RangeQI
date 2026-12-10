@@ -109,6 +109,13 @@ async def _cached_route(
                        lat2=round(lat2, 3), lon2=round(lon2, 3))
         cached = cache_get(db, key)
         if cached is not None:
+            from app.services.service_status import record_service_status
+            record_service_status(
+                "osrm",
+                "degraded" if cached.get("fallback") else "ok",
+                cached.get("fallback_reason") or "Served from route cache",
+                cached=True,
+            )
             return cached
 
     result = await fetch_osrm_route(lat1, lon1, lat2, lon2)
@@ -132,6 +139,13 @@ async def _cached_elevation(
                        n=len(waypoints))
         cached = cache_get(db, key)
         if cached is not None:
+            from app.services.service_status import record_service_status
+            record_service_status(
+                "elevation",
+                "degraded" if cached.get("elevation_fallback") else "ok",
+                cached.get("elevation_fallback_reason") or "Served from elevation cache",
+                cached=True,
+            )
             return cached
 
     result = await get_elevation_profile(waypoints, segment_m=SEGMENT_LENGTH_M)

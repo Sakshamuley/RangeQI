@@ -90,6 +90,25 @@ def _get_predictor() -> QuantilePredictor:
     return _predictor
 
 
+def get_scan_provenance_snapshot() -> tuple[str, dict[str, float]]:
+    """Return (model_version, calibrated_params_snapshot) for persisted scan history."""
+    predictor = _get_predictor()
+    if isinstance(predictor, QuantilePredictor) and predictor.is_ready:
+        model_version = predictor.version or f"{predictor.ml_target}-unversioned"
+    elif isinstance(predictor, QuantilePredictor) and predictor.is_loaded and predictor.is_stale:
+        model_version = f"physics_fallback (stale:{predictor.version or 'unknown'})"
+    else:
+        model_version = "physics_fallback"
+
+    calib_snapshot = {
+        "p_aux_kw": float(_CALIBRATED_CONFIG.p_aux_kw),
+        "eta_regen": float(_CALIBRATED_CONFIG.eta_regen),
+        "crr": float(_CALIBRATED_CONFIG.crr),
+        "eta_drive": float(_CALIBRATED_CONFIG.eta_drive),
+    }
+    return model_version, calib_snapshot
+
+
 def _segments_from_route(gradient_segments: list) -> list[SegmentData]:
     """Convert route_service gradient_segments to simulator SegmentData list."""
     result = []
@@ -668,6 +687,7 @@ def recommend(
         results = _mark_closest(results, n=3)
 
     # ── 7. Persist scan ───────────────────────────────────────────────────────
+    model_version, calib_snapshot = get_scan_provenance_snapshot()
     scan = PredictionScan(
         input_json=json.dumps(req.model_dump()),
         output_json=json.dumps({
@@ -675,6 +695,8 @@ def recommend(
             "marginal_count": marginal_count,
             "top_verdict": results[0].verdict if results else None,
         }),
+        model_version=model_version,
+        calibrated_params_json=json.dumps(calib_snapshot),
     )
     db.add(scan)
     db.commit()

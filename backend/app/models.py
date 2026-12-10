@@ -94,3 +94,5 @@ class PredictionScan(Base):
     ev_model_ids = Column(Text)   # JSON array of int; NULL for /recommend (no pre-filter by ID)
     input_json = Column(Text, nullable=False)
     output_json = Column(Text, nullable=False)
+    model_version = Column(String(120), nullable=True)
+    calibrated_params_json = Column(Text, nullable=True)

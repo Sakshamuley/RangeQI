@@ -41,9 +41,14 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     if DATABASE_URL.startswith("sqlite"):
         with engine.begin() as conn:
-            cols = {row[1] for row in conn.execute(text("PRAGMA table_info(ev_models)"))}
-            if cols and "verified" not in cols:
+            ev_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(ev_models)"))}
+            if ev_cols and "verified" not in ev_cols:
                 conn.execute(text("ALTER TABLE ev_models ADD COLUMN verified BOOLEAN NOT NULL DEFAULT 0"))
+            scan_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(prediction_scans)"))}
+            if scan_cols and "model_version" not in scan_cols:
+                conn.execute(text("ALTER TABLE prediction_scans ADD COLUMN model_version VARCHAR(120)"))
+            if scan_cols and "calibrated_params_json" not in scan_cols:
+                conn.execute(text("ALTER TABLE prediction_scans ADD COLUMN calibrated_params_json TEXT"))
 
 
 def get_db():

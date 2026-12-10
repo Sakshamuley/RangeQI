@@ -179,6 +179,8 @@ async def fetch_osrm_route(
             "OSRM: %.1f km, %.0f s, %.1f km/h, %d waypoints",
             dist_km, dur_s, speed_kmh, len(waypoints),
         )
+        from app.services.service_status import record_service_status
+        record_service_status("osrm", "ok", "OSRM route fetched successfully")
         return {
             "distance_km": round(dist_km, 3),
             "duration_s": round(dur_s, 1),
@@ -189,4 +191,6 @@ async def fetch_osrm_route(
         }
     except Exception as exc:
         logger.warning("OSRM request failed: %s — using straight-line fallback", exc)
+        from app.services.service_status import record_service_status
+        record_service_status("osrm", "degraded", str(exc))
         return _haversine_fallback(lat1, lon1, lat2, lon2, str(exc))

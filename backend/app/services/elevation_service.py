@@ -153,9 +153,13 @@ async def fetch_elevations_batched(
             batch_elevs = await _elevation_post(locations)
             elevations.extend(batch_elevs)
         logger.info("Open-Elevation: fetched %d elevations", len(elevations))
+        from app.services.service_status import record_service_status
+        record_service_status("elevation", "ok", f"Fetched {len(elevations)} elevations")
         return elevations, False, None
     except Exception as exc:
         logger.warning("Open-Elevation failed: %s — using flat terrain", exc)
+        from app.services.service_status import record_service_status
+        record_service_status("elevation", "degraded", str(exc))
         return (
             [0.0] * len(waypoints),
             True,

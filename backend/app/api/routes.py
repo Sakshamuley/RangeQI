@@ -9,6 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -158,7 +159,73 @@ def get_validation():
         return json.load(f)
 
 
+# ── Health ───────────────────────────────────────────────────────────────────
+
+@router.get("/health")
+def health_check(db: Session = Depends(get_db)):
+    """
+    Lightweight non-blocking health check (Phase 3):
+      - database_ok & ev_model_count
+      - model_loaded, model_ready, model_version, model_stale vs EV catalogue
+      - passive last-known status of OSRM, Open-Elevation, and OpenWeatherMap
+    """
+    from app.ml.predict import QuantilePredictor
+    from app.services.recommend_service import _get_predictor
+    from app.services.service_status import get_all_service_statuses
+
+    database_ok = False
+    ev_model_count = 0
+    try:
+        db.execute(text("SELECT 1"))
+        ev_model_count = db.query(EVModel).count()
+        database_ok = True
+    except Exception as exc:
+        logger.warning("Health check DB error: %s", exc)
+
+    predictor = _get_predictor()
+    if isinstance(predictor, QuantilePredictor):
+        model_loaded = predictor.is_loaded
+        model_ready = predictor.is_ready
+        model_version = predictor.version
+        model_stale = predictor.is_stale
+        stale_reasons = predictor.stale_reasons
+        model_metadata = predictor.artifact_metadata
+    else:
+        model_loaded = False
+        model_ready = False
+        model_version = None
+        model_stale = False
+        stale_reasons = ["Predictor mocked or uninitialized"]
+        model_metadata = None
+
+    overall = "error" if not database_ok else ("ok" if model_ready else "degraded")
+
+    return {
+        "status": overall,
+        "database_ok": database_ok,
+        "ev_model_count": ev_model_count,
+        "model_loaded": model_loaded,
+        "model_ready": model_ready,
+        "model_version": model_version,
+        "model_stale": model_stale,
+        "stale_reasons": stale_reasons,
+        "model_metadata": model_metadata,
+        "services": get_all_service_statuses(),
+    }
+
+
 # ── History ───────────────────────────────────────────────────────────────────
+
+def _serialize_scan(s: PredictionScan) -> dict:
+    return {
+        "id": s.id,
+        "created_at": s.created_at.isoformat(),
+        "input": json.loads(s.input_json),
+        "output": json.loads(s.output_json),
+        "model_version": s.model_version,
+        "calibrated_params": json.loads(s.calibrated_params_json) if s.calibrated_params_json else None,
+    }
+
 
 @router.get("/history")
 def list_history(limit: int = 20, db: Session = Depends(get_db)):
@@ -168,15 +235,7 @@ def list_history(limit: int = 20, db: Session = Depends(get_db)):
         .limit(min(limit, 50))
         .all()
     )
-    return [
-        {
-            "id": s.id,
-            "created_at": s.created_at.isoformat(),
-            "input": json.loads(s.input_json),
-            "output": json.loads(s.output_json),
-        }
-        for s in scans
-    ]
+    return [_serialize_scan(s) for s in scans]
 
 
 @router.get("/scan/{scan_id}")
@@ -184,12 +243,7 @@ def get_scan(scan_id: int, db: Session = Depends(get_db)):
     scan = db.query(PredictionScan).filter(PredictionScan.id == scan_id).first()
     if not scan:
         raise HTTPException(404, "Scan not found")
-    return {
-        "id": scan.id,
-        "created_at": scan.created_at.isoformat(),
-        "input": json.loads(scan.input_json),
-        "output": json.loads(scan.output_json),
-    }
+    return _serialize_scan(scan)
 
 
 # ── Recommend ─────────────────────────────────────────────────────────────────
@@ -230,6 +284,7 @@ def _predict_sync(req: PredictRequest, db: Session, route_info: dict) -> Predict
     """Blocking DB + physics + ML evaluation for POST /api/predict (runs in threadpool)."""
     from app.services.recommend_service import (
         build_request_data_quality,
+        get_scan_provenance_snapshot,
         _segments_from_route,
         _evaluate_ev,
         _predict_all_evs_vectorised,
@@ -296,9 +351,12 @@ def _predict_sync(req: PredictRequest, db: Session, route_info: dict) -> Predict
         if w not in api_warnings:
             api_warnings.append(w)
 
+    model_version, calib_snapshot = get_scan_provenance_snapshot()
     scan = PredictionScan(
         input_json=json.dumps(req.model_dump()),
         output_json=json.dumps({"n_evs": len(predictions)}),
+        model_version=model_version,
+        calibrated_params_json=json.dumps(calib_snapshot),
     )
     db.add(scan)
     db.commit()
