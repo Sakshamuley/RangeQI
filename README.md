@@ -33,11 +33,13 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 On startup the backend:
-1. Initialises `data/rangeiq.db` (SQLite with WAL mode, `busy_timeout=5000`, `pool_size=20`, `max_overflow=20`, `pool_timeout=10`, `pool_pre_ping=True`) and seeds **16 Indian EV models**.
+1. Initialises `data/rangeiq.db` (SQLite with WAL mode, `busy_timeout=5000`, `pool_size=20`, `max_overflow=20`, `pool_timeout=10`, `pool_pre_ping=True`; baseline schema managed under `backend/alembic/`) and upserts **16 Indian EV models** keyed by `model_name` from `backend/data/ev_models_seed.csv` (the single source of truth for EV physics specs, prices, and provenance metadata including `spec_source_url`, `price_source_url`, `price_date`, and `verified`).
 2. Loads pre-trained ML artifacts from repository-root `models/` (`quantile_models.joblib`, `best_model.joblib`, `conformal_thresholds.json`). Only if those files are missing does it regenerate **4,800 synthetic training rows** (`data/training_data.csv`) and train **HistGradientBoosting quantile models** (`tau = 0.10, 0.50, 0.90` with pinball loss and `GroupKFold(4)` by EV, ratio target `r = e_MC / e_0`, and conformal QR thresholds `alpha = 0.20` / `0.10`), comparing all methods in `data/benchmark_results.json`.
 3. Runs calibration + leave-one-out + bootstrap CIs + MC/ML band coverage on **16 Autocar India road-test cases**, writing `data/calibrated_params.json` and `data/validation_results.json`.
 
 > **Model artifacts location**: Root `models/` is the single canonical artifact directory (used by `train.py`, `predict.py`, and `main.py`). Legacy `backend/models/` is ignored and unused.
+>
+> **Adding new EVs**: Use `cd backend && python scripts/add_ev.py --json ...` (or `--csv-line` / CLI flags) to validate, append to `ev_models_seed.csv`, upsert into SQLite, and see required follow-up steps (retraining and road-test additions). Baseline schema migrations live in `backend/alembic/` (`alembic upgrade head`).
 
 ### Frontend (React 18 / Vite)
 
