@@ -358,10 +358,14 @@ def _train_single_target(
             "post_conformal_one_sided_conservative_coverage": round(float(np.mean(one_sided_ok)), 4),
         }
 
+    model_metadata: dict | None = None
     if save_artifacts:
+        from app.ml.metadata import METADATA_FILENAME, build_model_metadata
+
         MODELS_DIR.mkdir(parents=True, exist_ok=True)
         joblib.dump(models, MODELS_DIR / "quantile_models.joblib")
         joblib.dump(models["p50"], MODELS_DIR / "best_model.joblib")
+        model_metadata = build_model_metadata(ml_target=mode, training_row_count=len(df))
         conformal_data = {
             "ml_target": mode,
             "apply_conformal": apply_conformal_default,
@@ -370,12 +374,16 @@ def _train_single_target(
             "q_one_sided_upper": conformal_info.get("q_one_sided_upper", 0.0),
             "alpha_symmetric": CONFORMAL_ALPHA_SYMMETRIC,
             "alpha_one_sided": CONFORMAL_ALPHA_ONE_SIDED,
+            "model_version": model_metadata["version"],
         }
         with open(MODELS_DIR / "conformal_thresholds.json", "w", encoding="utf-8") as fh:
             json.dump(conformal_data, fh, indent=2)
+        with open(MODELS_DIR / METADATA_FILENAME, "w", encoding="utf-8") as fh:
+            json.dump(model_metadata, fh, indent=2)
 
     summary = {
         "ml_target": mode,
+        "model_metadata": model_metadata,
         "training_rows": len(df),
         "n_evs": int(df["ev_name"].nunique()),
         "ev_names": unique_evs,

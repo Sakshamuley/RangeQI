@@ -23,6 +23,7 @@ import numpy as np
 
 from app.physics_config import PhysicsConfig
 from app.simulator import EVSpecs, simulate_energy_simple
+from app.ml.metadata import check_artifact_staleness, load_model_metadata
 from app.ml.train import FEATURE_COLS, MODELS_DIR
 
 logger = logging.getLogger(__name__)
@@ -66,13 +67,19 @@ class QuantilePredictor:
     def __init__(self) -> None:
         self._models: Optional[dict] = None
         self._meta: dict = {"ml_target": "energy"}
+        self._artifact_metadata: Optional[dict] = None
+        self._is_stale: bool = False
+        self._stale_reasons: list[str] = []
         self._load_error: Optional[str] = None
         self._try_load()
 
     def _try_load(self) -> None:
         path = MODELS_DIR / "quantile_models.joblib"
         if not path.exists():
-            self._load_error = f"Model file not found: {path}"
+            self._load_error = (
+                f"Model file not found: {path}. "
+                "Run 'python -m app.cli train' to generate artifacts; serving physics fallback."
+            )
             logger.warning(self._load_error)
             return
         try:
@@ -82,17 +89,58 @@ class QuantilePredictor:
             if meta_path.exists():
                 with open(meta_path, encoding="utf-8") as fh:
                     self._meta = json.load(fh)
-            logger.info(
-                "Quantile models loaded from %s (ml_target=%s)",
-                path, self._meta.get("ml_target", "energy"),
-            )
+            self._artifact_metadata = load_model_metadata(MODELS_DIR)
+            self._is_stale, self._stale_reasons = check_artifact_staleness(self._artifact_metadata)
+            if self._is_stale:
+                self._load_error = (
+                    "ML artifacts are stale ("
+                    + "; ".join(self._stale_reasons)
+                    + "). Run 'python -m app.cli generate-data && python -m app.cli train'; "
+                    "serving documented physics fallback."
+                )
+                logger.warning(self._load_error)
+            else:
+                logger.info(
+                    "Quantile models loaded from %s (version=%s, ml_target=%s)",
+                    path,
+                    self.version,
+                    self._meta.get("ml_target", "energy"),
+                )
         except Exception as exc:
+            self._models = None
             self._load_error = f"Failed to load models: {exc}"
             logger.warning(self._load_error)
 
     @property
-    def is_ready(self) -> bool:
+    def is_loaded(self) -> bool:
+        """True if model weights loaded from disk (even if stale)."""
         return self._models is not None
+
+    @property
+    def is_stale(self) -> bool:
+        """True if loaded model metadata is missing or mismatches current EV_SPECS / calibrated_params."""
+        return self._is_stale
+
+    @property
+    def stale_reasons(self) -> list[str]:
+        return list(self._stale_reasons)
+
+    @property
+    def is_ready(self) -> bool:
+        """True only when models are loaded AND fresh (not stale)."""
+        return self._models is not None and not self._is_stale
+
+    @property
+    def artifact_metadata(self) -> Optional[dict]:
+        return dict(self._artifact_metadata) if self._artifact_metadata else None
+
+    @property
+    def version(self) -> Optional[str]:
+        if self._artifact_metadata and self._artifact_metadata.get("version"):
+            return str(self._artifact_metadata["version"])
+        if self._meta.get("model_version"):
+            return str(self._meta["model_version"])
+        return None
 
     @property
     def ml_target(self) -> str:

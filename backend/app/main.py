@@ -32,27 +32,9 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("rangeiq")
 
 
-def _ensure_training_pipeline() -> None:
-    """Generate training data and train models if not already present."""
-    try:
-        from app.ml.train import DATA_PATH, MODELS_DIR, train as train_fn
-        from app.ml.data_gen import save_training_csv
-    except Exception as exc:
-        logger.warning("ML pipeline import failed: %s", exc)
-        return
-
-    if not DATA_PATH.exists():
-        logger.info("Generating synthetic training data…")
-        save_training_csv()
-
-    quantile_path = MODELS_DIR / "quantile_models.joblib"
-    if not quantile_path.exists():
-        logger.info("Training ML models (this may take a minute)…")
-        train_fn()
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Initialise DB, upsert EV catalogue, and load pre-trained ML artifacts (no training/validation)."""
     init_db()
     db = SessionLocal()
     try:
@@ -60,26 +42,31 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
-    _ensure_training_pipeline()
-
-    # Load ML models if available and instantiate the singleton predictor
+    # Load ML artifacts only (never run offline training or full validation at startup)
     try:
-        from app.ml.predict import QuantilePredictor
-        _predictor = QuantilePredictor()
-        if _predictor.is_ready:
-            logger.info("ML quantile models loaded successfully")
+        from app.services.recommend_service import _get_predictor
+
+        predictor = _get_predictor()
+        if predictor.is_ready:
+            logger.info(
+                "ML quantile models loaded successfully (version=%s, target=%s)",
+                predictor.version,
+                predictor.ml_target,
+            )
+        elif predictor.is_loaded and predictor.is_stale:
+            logger.warning(
+                "ML artifacts are STALE (%s); serving documented ±15%% physics fallback. "
+                "Run 'python -m app.cli generate-data && python -m app.cli train' to refresh.",
+                "; ".join(predictor.stale_reasons),
+            )
         else:
-            logger.warning("ML models not ready — physics fallback will be used")
+            logger.warning(
+                "ML artifacts missing or unavailable (%s); serving documented ±15%% physics fallback. "
+                "Run 'python -m app.cli train' to build models.",
+                predictor._load_error,
+            )
     except Exception as exc:
-        logger.warning("ML model load skipped: %s", exc)
-        _predictor = None
-
-    # Run validation if available
-    try:
-        from app.validation import run_validation
-        run_validation()
-    except Exception as exc:
-        logger.warning("Validation run skipped: %s", exc)
+        logger.warning("ML model load failed (%s); physics fallback active.", exc)
 
     logger.info("RangeIQ backend ready")
     yield
