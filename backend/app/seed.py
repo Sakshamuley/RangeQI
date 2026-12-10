@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -147,25 +148,43 @@ def validate_row(row: dict[str, str], line_number: int) -> dict[str, Any] | None
         except ValueError:
             errors.append(f"claimed_range_km must be a number, got {claimed_range_raw!r}")
 
-    if errors:
-        logger.error("Row %d (%s): rejected — %s", line_number, model_name or "?", "; ".join(errors))
-        return None
+    # Optional price fields
+    price_raw = (row.get("ex_showroom_price_lakh") or "").strip()
+    price: float | None = None
+    if price_raw:
+        try:
+            parsed_price = float(price_raw)
+            if parsed_price <= 0 or math.isnan(parsed_price) or math.isinf(parsed_price):
+                errors.append(f"ex_showroom_price_lakh = {parsed_price} must be > 0")
+            else:
+                price = parsed_price
+        except ValueError:
+            errors.append(f"ex_showroom_price_lakh must be a number, got {price_raw!r}")
 
-    # Optional numeric fields
-    price = _parse_float_optional(row.get("ex_showroom_price_lakh", ""))
     usable_raw = _parse_float_optional(row.get("usable_battery_kwh", ""))
     usable_assumed: bool
     if usable_raw is None:
-        usable_kwh = round(floats["battery_capacity_kwh"] * 0.95, 2)
+        usable_kwh = round(floats["battery_capacity_kwh"] * 0.95, 2) if "battery_capacity_kwh" in floats else None
         usable_assumed = True
     else:
         usable_kwh = usable_raw
         usable_assumed = _parse_bool(row.get("usable_battery_assumed", "true"), "usable_battery_assumed")
 
-    try:
-        price_assumed = _parse_bool(row.get("price_assumed", "true"), "price_assumed")
-    except ValueError:
+    price_assumed_raw = (row.get("price_assumed") or "").strip()
+    if price is None:
         price_assumed = True
+    elif not price_assumed_raw:
+        price_assumed = False
+    else:
+        try:
+            price_assumed = _parse_bool(price_assumed_raw, "price_assumed")
+        except ValueError as exc:
+            errors.append(str(exc))
+            price_assumed = False
+
+    if errors:
+        logger.error("Row %d (%s): rejected — %s", line_number, model_name or "?", "; ".join(errors))
+        return None
 
     try:
         cd_assumed = _parse_bool(row.get("drag_coefficient_assumed", "true"), "drag_coefficient_assumed")

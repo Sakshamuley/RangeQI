@@ -187,6 +187,41 @@ class TestValidateRow:
         assert result["ex_showroom_price_lakh"] is None
         assert result["price_assumed"] is True
 
+    def test_filled_price_columns_loaded_and_not_assumed(self):
+        result = validate_row(
+            _row(
+                ex_showroom_price_lakh="14.99",
+                price_date="2026-10",
+                price_source_url="https://example.com/price",
+                price_assumed="false",
+            ),
+            line_number=2,
+        )
+        assert result is not None
+        assert result["ex_showroom_price_lakh"] == pytest.approx(14.99)
+        assert result["price_date"] == "2026-10"
+        assert result["price_source_url"] == "https://example.com/price"
+        assert result["price_assumed"] is False
+
+    def test_filled_price_blank_flag_defaults_to_false(self):
+        result = validate_row(
+            _row(
+                ex_showroom_price_lakh="14.99",
+                price_date="2026-10",
+                price_source_url="https://example.com/price",
+                price_assumed="",
+            ),
+            line_number=2,
+        )
+        assert result is not None
+        assert result["ex_showroom_price_lakh"] == pytest.approx(14.99)
+        assert result["price_assumed"] is False
+
+    def test_non_positive_price_rejected(self):
+        assert validate_row(_row(ex_showroom_price_lakh="-5"), line_number=2) is None
+        assert validate_row(_row(ex_showroom_price_lakh="0"), line_number=2) is None
+        assert validate_row(_row(ex_showroom_price_lakh="abc"), line_number=2) is None
+
     def test_usable_battery_defaults_to_95_pct(self):
         result = validate_row(_row(usable_battery_kwh=""), line_number=2)
         assert result is not None
@@ -329,10 +364,22 @@ class TestEVModelsEndpoint:
         assert data[0]["model_name"] == "Compact 5"
 
     def test_ev_model_has_assumed_flags(self, client, db):
-        _ev(db, drag_coefficient_assumed=True, frontal_area_assumed=True)
+        _ev(
+            db,
+            drag_coefficient_assumed=True,
+            frontal_area_assumed=True,
+            ex_showroom_price_lakh=16.5,
+            price_date="2026-10",
+            price_source_url="https://example.com/ev-price",
+            price_assumed=False,
+        )
         resp = client.get("/api/ev-models")
         assert resp.status_code == 200
         ev = resp.json()[0]
         assert "drag_coefficient_assumed" in ev
         assert "usable_battery_assumed" in ev
         assert "claimed_cycle" in ev
+        assert ev["ex_showroom_price_lakh"] == pytest.approx(16.5)
+        assert ev["price_date"] == "2026-10"
+        assert ev["price_source_url"] == "https://example.com/ev-price"
+        assert ev["price_assumed"] is False

@@ -142,8 +142,8 @@ export default function AboutPage() {
         <h3 className="text-xl font-semibold text-rangeiq-500">Data &amp; Honesty Policy</h3>
         <ul className="text-sm text-slate-400 space-y-1.5 list-disc pl-5">
           <li>16 EV models seeded from publicly available manufacturer spec sheets</li>
-          <li>Ex-showroom prices are <strong>not published</strong> — price filter warns and excludes NULL-price EVs</li>
-          <li>Drag coefficient and frontal area values marked as <em>assumed</em> when not officially published</li>
+          <li>Ex-showroom prices without published sources remain NULL — price filters exclude NULL-price EVs with a warning</li>
+          <li>Drag coefficient, frontal area, and usable battery are marked as <em>assumed</em> when not officially published</li>
           <li>Route data: OSRM (OpenStreetMap). Elevation: Open-Elevation. Weather: OpenWeatherMap.</li>
           <li>All fallbacks (API unavailable) are surfaced as visible warnings, never silently substituted</li>
           <li>No authentication, no user tracking</li>
