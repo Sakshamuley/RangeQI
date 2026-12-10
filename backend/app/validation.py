@@ -46,6 +46,7 @@ import scipy.optimize
 import scipy.stats
 
 from app.physics_config import PhysicsConfig
+from app.seed import load_ev_specs
 from app.simulator import EVSpecs, simulate_energy_simple
 
 logger = logging.getLogger(__name__)
@@ -88,58 +89,9 @@ LOO_BOOTSTRAP_SEED = 42
 MC_BAND_N    = 1_000   # Monte Carlo draws for band coverage
 MC_BAND_SEED = 42
 
-# -- EV physics specs ---------------------------------------------------------
+# -- EV physics specs (single source of truth: backend/data/ev_models_seed.csv) --
 
-EV_SPECS: dict[str, dict] = {
-    "MG Comet EV": dict(battery_capacity_kwh=17.3, usable_battery_kwh=16.44,
-                        kerb_weight_kg=1045, drag_coefficient=0.35,
-                        frontal_area_m2=2.05, motor_power_kw=42),
-    "Tata Tiago EV 24 kWh": dict(battery_capacity_kwh=24.0, usable_battery_kwh=22.80,
-                                  kerb_weight_kg=1235, drag_coefficient=0.33,
-                                  frontal_area_m2=2.20, motor_power_kw=55),
-    "Tata Tigor EV": dict(battery_capacity_kwh=26.0, usable_battery_kwh=24.70,
-                           kerb_weight_kg=1230, drag_coefficient=0.34,
-                           frontal_area_m2=2.20, motor_power_kw=55),
-    "Citroen eC3": dict(battery_capacity_kwh=29.2, usable_battery_kwh=27.74,
-                        kerb_weight_kg=1275, drag_coefficient=0.34,
-                        frontal_area_m2=2.25, motor_power_kw=57),
-    "MG Windsor EV": dict(battery_capacity_kwh=38.0, usable_battery_kwh=36.10,
-                          kerb_weight_kg=1740, drag_coefficient=0.34,
-                          frontal_area_m2=2.55, motor_power_kw=134),
-    "Tata Nexon EV 40.5 kWh": dict(battery_capacity_kwh=40.5, usable_battery_kwh=38.48,
-                                    kerb_weight_kg=1400, drag_coefficient=0.32,
-                                    frontal_area_m2=2.35, motor_power_kw=105),
-    "Tata Nexon EV 45 kWh": dict(battery_capacity_kwh=45.0, usable_battery_kwh=42.75,
-                                  kerb_weight_kg=1410, drag_coefficient=0.32,
-                                  frontal_area_m2=2.35, motor_power_kw=130),
-    "MG ZS EV": dict(battery_capacity_kwh=50.3, usable_battery_kwh=47.79,
-                     kerb_weight_kg=1530, drag_coefficient=0.33,
-                     frontal_area_m2=2.45, motor_power_kw=130),
-    "Hyundai Creta Electric LR": dict(battery_capacity_kwh=51.4, usable_battery_kwh=48.83,
-                                       kerb_weight_kg=1595, drag_coefficient=0.28,
-                                       frontal_area_m2=2.40, motor_power_kw=171),
-    "Kia Carens Clavis EV": dict(battery_capacity_kwh=51.4, usable_battery_kwh=48.83,
-                                  kerb_weight_kg=1730, drag_coefficient=0.32,
-                                  frontal_area_m2=2.55, motor_power_kw=171),
-    "Tata Curvv EV": dict(battery_capacity_kwh=55.0, usable_battery_kwh=52.25,
-                          kerb_weight_kg=1680, drag_coefficient=0.31,
-                          frontal_area_m2=2.45, motor_power_kw=167),
-    "VinFast VF7 AWD": dict(battery_capacity_kwh=70.8, usable_battery_kwh=67.26,
-                             kerb_weight_kg=1930, drag_coefficient=0.33,
-                             frontal_area_m2=2.55, motor_power_kw=260),
-    "Tata Harrier EV AWD": dict(battery_capacity_kwh=75.0, usable_battery_kwh=71.25,
-                                 kerb_weight_kg=2150, drag_coefficient=0.33,
-                                 frontal_area_m2=2.65, motor_power_kw=170),
-    "Mahindra BE 6": dict(battery_capacity_kwh=79.0, usable_battery_kwh=75.05,
-                          kerb_weight_kg=1900, drag_coefficient=0.32,
-                          frontal_area_m2=2.55, motor_power_kw=282),
-    "Mahindra XEV 9e": dict(battery_capacity_kwh=79.0, usable_battery_kwh=75.05,
-                             kerb_weight_kg=2100, drag_coefficient=0.31,
-                             frontal_area_m2=2.70, motor_power_kw=282),
-    "Mahindra XEV 9S": dict(battery_capacity_kwh=79.0, usable_battery_kwh=75.05,
-                             kerb_weight_kg=2200, drag_coefficient=0.32,
-                             frontal_area_m2=2.75, motor_power_kw=170),
-}
+EV_SPECS: dict[str, dict[str, float]] = load_ev_specs()
 
 # -- Fixed validation scenario ------------------------------------------------
 
@@ -179,7 +131,7 @@ def _predict_wh_per_km(
     Predict Wh/km for a single EV using the fixed scenario.
     Runs two simulate_energy_simple calls (city + highway leg) weighted by city_fraction.
     """
-    specs = EV_SPECS[ev_name]
+    specs = load_ev_specs()[ev_name]
     ev = EVSpecs(**specs)
     d = SCENARIO["distance_per_leg_km"]
     t = SCENARIO["temperature_c"]
@@ -461,9 +413,10 @@ def _residual_diagnostics(all_results: list[dict]) -> dict:
     patterns against: vehicle mass, battery size.
     Reports Spearman rho for each covariate. Does NOT fit or add new physics terms.
     """
+    ev_specs = load_ev_specs()
     residuals = [r["predicted_wh_per_km"] - r["measured_wh_per_km"] for r in all_results]
-    masses = [EV_SPECS[r["ev_name"]]["kerb_weight_kg"] for r in all_results]
-    batteries = [EV_SPECS[r["ev_name"]]["battery_capacity_kwh"] for r in all_results]
+    masses = [ev_specs[r["ev_name"]]["kerb_weight_kg"] for r in all_results]
+    batteries = [ev_specs[r["ev_name"]]["battery_capacity_kwh"] for r in all_results]
 
     rho_mass, p_mass = scipy.stats.spearmanr(residuals, masses)
     rho_bat,  p_bat  = scipy.stats.spearmanr(residuals, batteries)
@@ -557,7 +510,7 @@ def _gaadify_cross_check(config: PhysicsConfig) -> dict:
     Source: https://gaadify.com/tata-tiago-ev-24-kwh-real-world-range-test/
     """
     ev_name = "Tata Tiago EV 24 kWh"
-    specs = EV_SPECS[ev_name]
+    specs = load_ev_specs()[ev_name]
     ev = EVSpecs(**specs)
     d = 50.0
     city = simulate_energy_simple(
@@ -980,8 +933,9 @@ def _band_coverage_ml(cases: list[dict]) -> dict:
     details: list[dict] = []
     inside = 0
 
+    ev_specs = load_ev_specs()
     for c in cases:
-        specs = EV_SPECS.get(c["ev_name"])
+        specs = ev_specs.get(c["ev_name"])
         if specs is None or not ml_available:
             details.append({
                 "ev_name": c["ev_name"],

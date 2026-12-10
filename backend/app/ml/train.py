@@ -406,11 +406,12 @@ def _predict_ml_road_case(
     validation._predict_wh_per_km.
     Returns (p10_wh_per_km, p50_wh_per_km, p90_wh_per_km, one_sided_p90_wh).
     """
+    from app.seed import load_ev_specs
     from app.simulator import EVSpecs, simulate_energy_simple
-    from app.validation import EV_SPECS, SCENARIO, load_calibrated_config
+    from app.validation import SCENARIO, load_calibrated_config
 
     cfg = load_calibrated_config()
-    spec = EV_SPECS[ev_name]
+    spec = load_ev_specs()[ev_name]
     ev = EVSpecs(**spec)
     models = bundle["models"]
     mode = bundle["mode"]

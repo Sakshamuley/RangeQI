@@ -30,8 +30,8 @@ import numpy as np
 import pandas as pd
 
 from app.physics_config import PhysicsConfig
+from app.seed import load_ev_specs  # single source of truth: ev_models_seed.csv
 from app.simulator import EVSpecs, simulate_energy_simple
-from app.validation import EV_SPECS  # canonical physics specs (Phase 4)
 
 logger = logging.getLogger(__name__)
 
@@ -210,13 +210,14 @@ def generate(
     rng = np.random.default_rng(seed)
     rows: list[dict] = []
 
-    ev_names = list(EV_SPECS.keys())
+    ev_specs = load_ev_specs()
+    ev_names = list(ev_specs.keys())
     logger.info(
         "Generating %d EVs × %d trips × %d MC samples = %d physics calls …",
         len(ev_names), n_trips, n_mc, len(ev_names) * n_trips * n_mc,
     )
 
-    for ev_name, spec in EV_SPECS.items():
+    for ev_name, spec in ev_specs.items():
         nominal_cfg = PhysicsConfig(
             p_aux_kw=CALIB_P_AUX_KW,
             eta_regen=CALIB_ETA_REGEN,

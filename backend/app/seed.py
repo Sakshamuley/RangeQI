@@ -26,6 +26,7 @@ Usable battery: if usable_battery_kwh is empty/NULL in the CSV, the loader
 from __future__ import annotations
 
 import csv
+import functools
 import logging
 import math
 from pathlib import Path
@@ -182,6 +183,16 @@ def validate_row(row: dict[str, str], line_number: int) -> dict[str, Any] | None
             errors.append(str(exc))
             price_assumed = False
 
+    verified_raw = (row.get("verified") or "").strip()
+    if not verified_raw:
+        verified = False
+    else:
+        try:
+            verified = _parse_bool(verified_raw, "verified")
+        except ValueError as exc:
+            errors.append(str(exc))
+            verified = False
+
     if errors:
         logger.error("Row %d (%s): rejected — %s", line_number, model_name or "?", "; ".join(errors))
         return None
@@ -207,6 +218,7 @@ def validate_row(row: dict[str, str], line_number: int) -> dict[str, Any] | None
         "claimed_range_km": floats["claimed_range_km"],
         "claimed_cycle": claimed_cycle,
         "spec_source_url": row.get("spec_source_url", "").strip() or None,
+        "verified": verified,
         "battery_capacity_kwh": floats["battery_capacity_kwh"],
         "usable_battery_kwh": usable_kwh,
         "usable_battery_assumed": usable_assumed,
@@ -221,27 +233,21 @@ def validate_row(row: dict[str, str], line_number: int) -> dict[str, Any] | None
     }
 
 
-def seed_ev_models(db: Session) -> int:
+def load_seed_rows(csv_path: Path | None = None) -> tuple[list[dict[str, Any]], int]:
     """
-    Load EV model seed data into SQLite if the table is empty.
-
-    Validates every row before inserting; rejects rows with missing mandatory
-    physics specs or out-of-range values.  Returns number of rows inserted.
+    Read and validate all rows from the EV seed CSV, rejecting invalid or duplicate rows.
+    Returns (valid_rows, rejected_count).
     """
-    existing = db.query(EVModel).count()
-    if existing > 0:
-        logger.info("ev_models already seeded (%d rows) — skipping", existing)
-        return 0
-
-    if not SEED_CSV.exists():
-        logger.error("Seed CSV not found: %s", SEED_CSV)
-        return 0
+    target = csv_path or SEED_CSV
+    if not target.exists():
+        logger.error("Seed CSV not found: %s", target)
+        return [], 0
 
     seen_names: set[str] = set()
-    inserted = 0
+    rows: list[dict[str, Any]] = []
     rejected = 0
 
-    with open(SEED_CSV, newline="", encoding="utf-8") as f:
+    with open(target, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for line_no, raw_row in enumerate(reader, start=2):
             cleaned = validate_row(raw_row, line_no)
@@ -255,14 +261,89 @@ def seed_ev_models(db: Session) -> int:
                 rejected += 1
                 continue
             seen_names.add(name)
+            rows.append(cleaned)
 
-            db.add(EVModel(**cleaned))
+    return rows, rejected
+
+
+@functools.lru_cache(maxsize=8)
+def _load_ev_specs_cached(path_str: str, _mtime_ns: int) -> dict[str, dict[str, float]]:
+    """Cached reader returning physics specs keyed by model_name."""
+    rows, _ = load_seed_rows(Path(path_str))
+    return {
+        row["model_name"]: {
+            "battery_capacity_kwh": float(row["battery_capacity_kwh"]),
+            "usable_battery_kwh": float(row["usable_battery_kwh"]),
+            "kerb_weight_kg": float(row["kerb_weight_kg"]),
+            "drag_coefficient": float(row["drag_coefficient"]),
+            "frontal_area_m2": float(row["frontal_area_m2"]),
+            "motor_power_kw": float(row["motor_power_kw"]),
+        }
+        for row in rows
+    }
+
+
+def load_ev_specs(csv_path: Path | None = None) -> dict[str, dict[str, float]]:
+    """
+    Load EV physics specs from ev_models_seed.csv (single source of truth).
+    Cached by (resolved path, file mtime_ns) so repeat calls hit memory while
+    edits to the CSV take effect automatically.
+    """
+    target = (csv_path or SEED_CSV).resolve()
+    mtime_ns = target.stat().st_mtime_ns if target.exists() else 0
+    # Shallow copy of top-level dict prevents callers mutating the cached dict
+    return dict(_load_ev_specs_cached(str(target), mtime_ns))
+
+
+load_ev_specs.cache_clear = _load_ev_specs_cached.cache_clear  # type: ignore[attr-defined]
+load_ev_specs.cache_info = _load_ev_specs_cached.cache_info    # type: ignore[attr-defined]
+
+
+def seed_ev_models(db: Session, csv_path: Path | None = None) -> dict[str, int]:
+    """
+    Upsert EV model seed data into the database keyed by `model_name`.
+
+    Validates every row before inserting/updating; rejects rows with missing
+    mandatory physics specs, out-of-range values, or duplicate names in the CSV.
+    Returns counts: {"inserted": ..., "updated": ..., "unchanged": ..., "rejected": ...}.
+    """
+    target = csv_path or SEED_CSV
+    if not target.exists():
+        logger.error("Seed CSV not found: %s", target)
+        return {"inserted": 0, "updated": 0, "unchanged": 0, "rejected": 0}
+
+    rows, rejected = load_seed_rows(target)
+    existing_by_name = {m.model_name: m for m in db.query(EVModel).all()}
+
+    inserted = 0
+    updated = 0
+    unchanged = 0
+
+    for cleaned in rows:
+        name = cleaned["model_name"]
+        existing = existing_by_name.get(name)
+        if existing is None:
+            obj = EVModel(**cleaned)
+            db.add(obj)
+            existing_by_name[name] = obj
             inserted += 1
+        else:
+            changed = False
+            for key, new_val in cleaned.items():
+                if key == "model_name":
+                    continue
+                if getattr(existing, key) != new_val:
+                    setattr(existing, key, new_val)
+                    changed = True
+            if changed:
+                updated += 1
+            else:
+                unchanged += 1
 
     db.commit()
     logger.info(
-        "Seeded %d EV models from %s (%d row(s) rejected)",
-        inserted, SEED_CSV, rejected,
+        "Upserted EV models from %s: inserted=%d, updated=%d, unchanged=%d, rejected=%d",
+        target, inserted, updated, unchanged, rejected,
     )
     if rejected:
         logger.warning(
@@ -270,4 +351,12 @@ def seed_ev_models(db: Session) -> int:
             "check logs above for details.",
             rejected,
         )
-    return inserted
+    return {
+        "inserted": inserted,
+        "updated": updated,
+        "unchanged": unchanged,
+        "rejected": rejected,
+    }
+
+
+upsert_ev_models = seed_ev_models
