@@ -34,9 +34,10 @@ uvicorn app.main:app --reload --port 8000
 
 On startup the backend:
 1. Initialises `data/rangeiq.db` (SQLite with WAL mode, `busy_timeout=5000`, `pool_size=20`, `max_overflow=20`, `pool_timeout=10`, `pool_pre_ping=True`) and seeds **16 Indian EV models**.
-2. Generates **4,800 synthetic training rows** (16 EVs × 300 trips × 40 Monte Carlo samples) including nominal `e0_wh_per_km` and ratio targets `r = e_MC / e_0`.
-3. Trains **HistGradientBoosting quantile models** (`tau = 0.10, 0.50, 0.90` with pinball loss and `GroupKFold(4)` by EV), computes conformal QR thresholds (`alpha = 0.20` symmetric and `alpha = 0.10` one-sided), and compares all methods against road tests in `benchmark_results.json`.
-4. Runs calibration + leave-one-out + bootstrap CIs + MC/ML band coverage on **16 Autocar India road-test cases**, writing `data/calibrated_params.json` and `data/validation_results.json`.
+2. Loads pre-trained ML artifacts from repository-root `models/` (`quantile_models.joblib`, `best_model.joblib`, `conformal_thresholds.json`). Only if those files are missing does it regenerate **4,800 synthetic training rows** (`data/training_data.csv`) and train **HistGradientBoosting quantile models** (`tau = 0.10, 0.50, 0.90` with pinball loss and `GroupKFold(4)` by EV, ratio target `r = e_MC / e_0`, and conformal QR thresholds `alpha = 0.20` / `0.10`), comparing all methods in `data/benchmark_results.json`.
+3. Runs calibration + leave-one-out + bootstrap CIs + MC/ML band coverage on **16 Autocar India road-test cases**, writing `data/calibrated_params.json` and `data/validation_results.json`.
+
+> **Model artifacts location**: Root `models/` is the single canonical artifact directory (used by `train.py`, `predict.py`, and `main.py`). Legacy `backend/models/` is ignored and unused.
 
 ### Frontend (React 18 / Vite)
 
