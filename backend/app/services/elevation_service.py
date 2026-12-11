@@ -18,6 +18,8 @@ from typing import Any
 
 import httpx
 
+from app.services.resilience import ELEVATION_TIMEOUT, call_with_retry
+
 logger = logging.getLogger(__name__)
 
 OPEN_ELEVATION_URL = "https://api.open-elevation.com/api/v1/lookup"
@@ -122,9 +124,9 @@ def compute_elevation_profile(
 # ── Thin HTTP wrapper (monkeypatched in tests) ────────────────────────────────
 
 async def _elevation_post(locations: list[dict]) -> list[float]:
-    """POST one batch to Open-Elevation.  Returns list of elevation floats."""
+    """POST one batch to Open-Elevation with explicit timeout. Returns list of elevation floats."""
     payload = {"locations": locations}
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with httpx.AsyncClient(timeout=ELEVATION_TIMEOUT) as client:
         resp = await client.post(OPEN_ELEVATION_URL, json=payload)
         resp.raise_for_status()
         data = resp.json()
@@ -140,7 +142,8 @@ async def fetch_elevations_batched(
     waypoints: list[dict[str, float]],
 ) -> tuple[list[float], bool, str | None]:
     """
-    Fetch elevations for all waypoints using batched POST requests.
+    Fetch elevations for all waypoints using batched POST requests with retries
+    and circuit-breaker protection.
 
     Returns (elevations, fallback, fallback_reason).
     On failure returns all-zero elevations (flat terrain) and fallback=True.
@@ -150,7 +153,9 @@ async def fetch_elevations_batched(
         for i in range(0, len(waypoints), ELEVATION_BATCH_SIZE):
             batch = waypoints[i: i + ELEVATION_BATCH_SIZE]
             locations = [{"latitude": w["lat"], "longitude": w["lon"]} for w in batch]
-            batch_elevs = await _elevation_post(locations)
+            batch_elevs = await call_with_retry(
+                "elevation", lambda locs=locations: _elevation_post(locs)
+            )
             elevations.extend(batch_elevs)
         logger.info("Open-Elevation: fetched %d elevations", len(elevations))
         from app.services.service_status import record_service_status

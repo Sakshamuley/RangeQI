@@ -20,6 +20,8 @@ from typing import Any
 
 import httpx
 
+from app.services.resilience import WEATHER_TIMEOUT, call_with_retry
+
 logger = logging.getLogger(__name__)
 
 OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
@@ -36,8 +38,8 @@ DEFAULT_TEMPERATURE_C = 30.0
 # ── Thin HTTP wrapper ─────────────────────────────────────────────────────────
 
 async def _weather_get(url: str, params: dict) -> dict:
-    """Fetch OpenWeatherMap data.  Isolated for monkeypatching in tests."""
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    """Fetch OpenWeatherMap data with explicit timeout. Isolated for monkeypatching in tests."""
+    async with httpx.AsyncClient(timeout=WEATHER_TIMEOUT) as client:
         resp = await client.get(url, params=params)
         resp.raise_for_status()
         return resp.json()
@@ -54,7 +56,7 @@ async def fetch_temperature(
     Fetch current ambient temperature for a location.
 
     Priority:
-      1. OpenWeatherMap live reading (if OPENWEATHER_API_KEY is set)
+      1. OpenWeatherMap live reading (if OPENWEATHER_API_KEY is set), with retries + breaker
       2. Season-average fallback (always available)
 
     Returns dict with keys:
@@ -67,9 +69,9 @@ async def fetch_temperature(
 
     if api_key:
         try:
-            data = await _weather_get(
-                OPENWEATHER_URL,
-                {"lat": lat, "lon": lon, "appid": api_key, "units": "metric"},
+            params = {"lat": lat, "lon": lon, "appid": api_key, "units": "metric"}
+            data = await call_with_retry(
+                "weather", lambda: _weather_get(OPENWEATHER_URL, params)
             )
             temp = float(data["main"]["temp"])
             logger.info("OpenWeatherMap: %.1f °C at (%.3f, %.3f)", temp, lat, lon)

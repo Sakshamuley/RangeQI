@@ -19,6 +19,8 @@ from typing import Any
 
 import httpx
 
+from app.services.resilience import OSRM_TIMEOUT, call_with_retry
+
 logger = logging.getLogger(__name__)
 
 OSRM_BASE_URL = os.getenv(
@@ -144,8 +146,8 @@ def _haversine_fallback(
 # ── Thin HTTP wrapper (replaced by monkeypatch in tests) ─────────────────────
 
 async def _osrm_get(url: str) -> dict:
-    """Fetch OSRM route JSON.  Isolated so tests can monkeypatch this."""
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    """Fetch OSRM route JSON with explicit timeout. Isolated for monkeypatching in tests."""
+    async with httpx.AsyncClient(timeout=OSRM_TIMEOUT) as client:
         resp = await client.get(url)
         resp.raise_for_status()
         return resp.json()
@@ -158,7 +160,7 @@ async def fetch_osrm_route(
     lat2: float, lon2: float,
 ) -> dict[str, Any]:
     """
-    Fetch road route from OSRM and return geometry segmented at SEGMENT_LENGTH_M.
+    Fetch road route from OSRM with retries and circuit-breaker, segmented at SEGMENT_LENGTH_M.
 
     Returns dict with keys:
       distance_km, duration_s, avg_speed_kmh, waypoints [{lat, lon}],
@@ -169,7 +171,7 @@ async def fetch_osrm_route(
         f"?overview=full&geometries=geojson"
     )
     try:
-        data = await _osrm_get(url)
+        data = await call_with_retry("osrm", lambda: _osrm_get(url))
         parsed = parse_osrm_geometry(data)
         waypoints = interpolate_polyline(parsed["coordinates"], SEGMENT_LENGTH_M)
         dist_km = parsed["distance_m"] / 1000.0
