@@ -90,10 +90,12 @@ app.add_middleware(
     allow_origins=_allowed_origins,
     allow_credentials=False,   # never combine wildcard-like origins with credentials
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Accept"],
+    allow_headers=["Content-Type", "Accept", "X-Session-Id"],
+    expose_headers=["X-Session-Id"],
 )
 
-app.include_router(router, prefix="/api")
+app.include_router(router, prefix="/api/v1")
+app.include_router(router, prefix="/api")   # backward-compatible alias until frontend migrates
 
 
 @app.get("/")

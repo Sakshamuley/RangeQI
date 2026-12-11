@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -28,6 +29,11 @@ from app.schemas import (
 from app.services.route_service import get_full_route
 from app.services.recommend_service import recommend as _recommend_sync
 from app.services.geocoding_service import geocode
+from app.services.rate_limiter import limit_geocode, limit_predict, limit_recommend
+from app.services.resilience import CircuitBreakerOpenError
+
+SESSION_COOKIE_NAME = "rangeiq_session"
+SESSION_HEADER_NAME = "X-Session-Id"
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -35,6 +41,31 @@ router = APIRouter()
 BACKEND_ROOT    = Path(__file__).resolve().parent.parent.parent
 BENCHMARK_JSON  = BACKEND_ROOT / "data" / "benchmark_results.json"
 VALIDATION_JSON = BACKEND_ROOT / "data" / "validation_results.json"
+
+
+def _extract_session_id(request: Request) -> Optional[str]:
+    hdr = (request.headers.get(SESSION_HEADER_NAME) or "").strip()
+    if hdr:
+        return hdr[:64]
+    cookie = (request.cookies.get(SESSION_COOKIE_NAME) or "").strip()
+    if cookie:
+        return cookie[:64]
+    return None
+
+
+def _get_or_create_session_id(request: Request) -> str:
+    return _extract_session_id(request) or uuid.uuid4().hex
+
+
+def _attach_session(response: Response, session_id: str) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=session_id,
+        httponly=True,
+        samesite="lax",
+        max_age=30 * 86_400,
+    )
+    response.headers[SESSION_HEADER_NAME] = session_id
 
 
 # ── EV model catalogue ────────────────────────────────────────────────────────
@@ -126,7 +157,7 @@ async def route_elevation(
     return result
 
 
-@router.get("/geocode")
+@router.get("/geocode", dependencies=[Depends(limit_geocode)])
 async def geocode_place(place: str, db: Session = Depends(get_db)):
     """
     Resolve a place name to lat/lon via Nominatim (OpenStreetMap).
@@ -136,6 +167,8 @@ async def geocode_place(place: str, db: Session = Depends(get_db)):
         lat, lon = await geocode(place, db=db)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
+    except CircuitBreakerOpenError as exc:
+        raise HTTPException(503, str(exc))
     except Exception as exc:
         raise HTTPException(502, f"Geocoding failed: {exc}")
     return {"place": place, "lat": lat, "lon": lon}
@@ -228,9 +261,14 @@ def _serialize_scan(s: PredictionScan) -> dict:
 
 
 @router.get("/history")
-def list_history(limit: int = 20, db: Session = Depends(get_db)):
+def list_history(request: Request, limit: int = 20, db: Session = Depends(get_db)):
+    """Return past scans scoped exclusively to the caller's anonymous session id."""
+    session_id = _extract_session_id(request)
+    if not session_id:
+        return []
     scans = (
         db.query(PredictionScan)
+        .filter(PredictionScan.session_id == session_id)
         .order_by(PredictionScan.created_at.desc())
         .limit(min(limit, 50))
         .all()
@@ -239,8 +277,19 @@ def list_history(limit: int = 20, db: Session = Depends(get_db)):
 
 
 @router.get("/scan/{scan_id}")
-def get_scan(scan_id: int, db: Session = Depends(get_db)):
-    scan = db.query(PredictionScan).filter(PredictionScan.id == scan_id).first()
+def get_scan(scan_id: int, request: Request, db: Session = Depends(get_db)):
+    """Return a single scan only if it belongs to the caller's anonymous session."""
+    session_id = _extract_session_id(request)
+    if not session_id:
+        raise HTTPException(404, "Scan not found")
+    scan = (
+        db.query(PredictionScan)
+        .filter(
+            PredictionScan.id == scan_id,
+            PredictionScan.session_id == session_id,
+        )
+        .first()
+    )
     if not scan:
         raise HTTPException(404, "Scan not found")
     return _serialize_scan(scan)
@@ -248,8 +297,13 @@ def get_scan(scan_id: int, db: Session = Depends(get_db)):
 
 # ── Recommend ─────────────────────────────────────────────────────────────────
 
-@router.post("/recommend", response_model=RecommendResponse)
-async def recommend(req: RecommendRequest, db: Session = Depends(get_db)):
+@router.post("/recommend", response_model=RecommendResponse, dependencies=[Depends(limit_recommend)])
+async def recommend(
+    req: RecommendRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
     """
     Ranked EV recommendation for a given route.
 
@@ -267,6 +321,9 @@ async def recommend(req: RecommendRequest, db: Session = Depends(get_db)):
     All prices and CO₂ figures are labelled illustrative.
     Fallback warnings are returned when any upstream API is unavailable.
     """
+    session_id = _get_or_create_session_id(request)
+    _attach_session(response, session_id)
+
     # Phase 5: await only the external I/O (OSRM/elevation/weather).
     # The blocking DB+ML work is wrapped in run_in_threadpool so it runs
     # in the threadpool rather than on the event loop.
@@ -275,12 +332,17 @@ async def recommend(req: RecommendRequest, db: Session = Depends(get_db)):
         req.route.end_lat, req.route.end_lon,
         db=db,
     )
-    return await run_in_threadpool(_recommend_sync, req, db, route_info)
+    return await run_in_threadpool(_recommend_sync, req, db, route_info, session_id)
 
 
 # ── Predict (single-model mode) ───────────────────────────────────────────────
 
-def _predict_sync(req: PredictRequest, db: Session, route_info: dict) -> PredictResponse:
+def _predict_sync(
+    req: PredictRequest,
+    db: Session,
+    route_info: dict,
+    session_id: Optional[str] = None,
+) -> PredictResponse:
     """Blocking DB + physics + ML evaluation for POST /api/predict (runs in threadpool)."""
     from app.services.recommend_service import (
         build_request_data_quality,
@@ -353,6 +415,7 @@ def _predict_sync(req: PredictRequest, db: Session, route_info: dict) -> Predict
 
     model_version, calib_snapshot = get_scan_provenance_snapshot()
     scan = PredictionScan(
+        session_id=session_id,
         input_json=json.dumps(req.model_dump()),
         output_json=json.dumps({"n_evs": len(predictions)}),
         model_version=model_version,
@@ -378,12 +441,20 @@ def _predict_sync(req: PredictRequest, db: Session, route_info: dict) -> Predict
     )
 
 
-@router.post("/predict", response_model=PredictResponse)
-async def predict(req: PredictRequest, db: Session = Depends(get_db)):
+@router.post("/predict", response_model=PredictResponse, dependencies=[Depends(limit_predict)])
+async def predict(
+    req: PredictRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
     """
     Check specific EV model(s) against a route — uses the same pipeline as /recommend.
     Awaits external routing I/O, then executes blocking DB/ML work in threadpool.
     """
+    session_id = _get_or_create_session_id(request)
+    _attach_session(response, session_id)
+
     if req.route:
         route_info = await get_full_route(
             req.route.start_lat, req.route.start_lon,
@@ -409,4 +480,4 @@ async def predict(req: PredictRequest, db: Session = Depends(get_db)):
     else:
         raise HTTPException(400, "Provide route or daily_distance_km")
 
-    return await run_in_threadpool(_predict_sync, req, db, route_info)
+    return await run_in_threadpool(_predict_sync, req, db, route_info, session_id)

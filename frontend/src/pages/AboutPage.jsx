@@ -146,7 +146,7 @@ export default function AboutPage() {
           <li>Drag coefficient, frontal area, and usable battery are marked as <em>assumed</em> when not officially published</li>
           <li>Route data: OSRM (OpenStreetMap). Elevation: Open-Elevation. Weather: OpenWeatherMap.</li>
           <li>All fallbacks (API unavailable) are surfaced as visible warnings, never silently substituted</li>
-          <li>No authentication, no user tracking</li>
+          <li>Anonymous session IDs isolate prediction history per browser session — no user accounts or cross-user tracking</li>
         </ul>
       </section>
     </div>

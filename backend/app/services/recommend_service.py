@@ -561,6 +561,7 @@ def recommend(
     req: RecommendRequest,
     db: Session,
     route_info: dict | None = None,
+    session_id: str | None = None,
 ) -> RecommendResponse:
     """
     Full recommendation pipeline (sync).
@@ -689,6 +690,7 @@ def recommend(
     # ── 7. Persist scan ───────────────────────────────────────────────────────
     model_version, calib_snapshot = get_scan_provenance_snapshot()
     scan = PredictionScan(
+        session_id=session_id,
         input_json=json.dumps(req.model_dump()),
         output_json=json.dumps({
             "feasible_count": feasible_count,

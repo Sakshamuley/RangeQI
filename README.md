@@ -47,10 +47,12 @@ python -m app.cli train           # train quantile models + save model_metadata.
 python -m app.cli all             # run seed -> validate -> generate-data -> train
 ```
 
-### Health & Scan Provenance
+### Health, Reliability & Scan Provenance
 
+- **Versioned API**: Routes are served under `/api/v1` with `/api` kept as a backward-compatible alias.
 - `GET /api/health` checks SQLite health, model loaded/ready/version, staleness vs `EV_SPECS` and `calibrated_params.json`, and passive last-known status of `osrm`, `elevation`, and `weather` (zero blocking network calls).
-- Every persisted scan (`PredictionScan`, shown via `/api/history` and `/api/scan/{id}`) stores the active `model_version` and `calibrated_params` snapshot.
+- **Upstream resilience**: `OSRM`, `Open-Elevation`, `OpenWeatherMap`, and `Nominatim` use explicit timeouts, exponential-backoff retries, and per-service circuit breakers; any fallback stays surfaced in `fallback_warnings` and `data_quality`.
+- **Rate limiting & history privacy**: `/api/recommend`, `/api/predict`, and `/api/geocode` enforce per-IP sliding-window rate limits (`HTTP 429`). Saved scans (`PredictionScan`) carry an anonymous session ID (`rangeiq_session` cookie / `X-Session-Id` header), plus active `model_version` and `calibrated_params` snapshot; `/api/history` and `/api/scan/{id}` only return scans owned by that session.
 
 > **Model artifacts location**: Root `models/` is the single canonical artifact directory (used by `train.py`, `predict.py`, and `main.py`). Legacy `backend/models/` is ignored and unused.
 >

@@ -1,3 +1,6 @@
+
+
+
 """Database engine and session management — Phase 5: WAL + pool settings."""
 
 import os
@@ -49,6 +52,9 @@ def init_db() -> None:
                 conn.execute(text("ALTER TABLE prediction_scans ADD COLUMN model_version VARCHAR(120)"))
             if scan_cols and "calibrated_params_json" not in scan_cols:
                 conn.execute(text("ALTER TABLE prediction_scans ADD COLUMN calibrated_params_json TEXT"))
+            if scan_cols and "session_id" not in scan_cols:
+                conn.execute(text("ALTER TABLE prediction_scans ADD COLUMN session_id VARCHAR(64)"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_prediction_scans_session_id ON prediction_scans(session_id)"))
 
 
 def get_db():
