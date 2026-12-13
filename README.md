@@ -66,7 +66,12 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:5173> (Vite proxies `/api` → `http://127.0.0.1:8000`).
+Open <http://localhost:5173> (Vite proxies `/api` → `http://127.0.0.1:8000`; client calls `/api/v1` with persisted `X-Session-Id` header and cached `/ev-models`).
+
+Key frontend behaviours:
+- **Shareable result URLs**: Submitting `/recommend` navigates to `/results/:scanId`, which loads via `GET /api/v1/scan/{id}` without `sessionStorage` so links open directly in a fresh tab.
+- **Trip inputs & optional fields**: Supports automatic geocoding on submit, debounced Nominatim city suggestions, optional Leaflet map coordinate picker, client-side validation, and `luggage_kg` (`0–300 kg`, passed into `simulate_energy`). `departure_time` is intentionally omitted from the UI because neither the route weather lookup nor physics simulator models time-of-day traffic/temperature yet.
+- **Results, accessibility & performance**: Skeleton loaders, shared API error formatting, top-3 summary, verdict/search/price filters, 2–3 EV side-by-side comparison table, `Estimated route` fallback badge, plain-language `"On a bad day about X km..."` band summary, `RangeBand` required-distance text/dashed marker + `sr-only` summary, and lazy-loaded Leaflet map & Chart.js bundles.
 
 ---
 
@@ -125,9 +130,12 @@ cd backend
 venv\Scripts\pytest.exe tests/ -q
 ```
 
-Frontend build:
+Frontend lint, tests, and build:
 
 ```bash
 cd frontend
+npm run lint
+npm run test
 npm run build
+npm run test:e2e
 ```

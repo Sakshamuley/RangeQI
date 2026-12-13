@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from 'react'
 import { getBenchmark, getValidation } from '../api/client'
+import { formatApiError } from '../api/errors'
 
 function Stat({ label, value, sub }) {
   return (
@@ -20,10 +21,10 @@ function Stat({ label, value, sub }) {
 export default function AboutPage() {
   const [val, setVal]     = useState(null)
   const [bench, setBench] = useState(null)
-  const [err, setErr]     = useState(false)
+  const [err, setErr]     = useState('')
 
   useEffect(() => {
-    getValidation().then(setVal).catch(() => setErr(true))
+    getValidation().then(setVal).catch((e) => setErr(formatApiError(e, 'Accuracy summary unavailable.')))
     getBenchmark().then(setBench).catch(() => {})
   }, [])
 
@@ -86,9 +87,9 @@ export default function AboutPage() {
             </div>
           </>
         ) : err ? (
-          <p className="text-xs text-amber-400">Accuracy summary unavailable — ensure backend has run calibration.</p>
+          <p role="alert" className="text-xs text-amber-300">{err}</p>
         ) : (
-          <p className="text-xs text-slate-400">Loading road-test accuracy data…</p>
+          <p role="status" aria-live="polite" className="text-xs text-slate-300">Loading road-test accuracy data…</p>
         )}
       </section>
 

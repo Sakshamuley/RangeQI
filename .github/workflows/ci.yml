@@ -43,9 +43,9 @@ jobs:
           name: pytest-results
           path: backend/.pytest_cache/
 
-  # ── Frontend: vite build ───────────────────────────────────────────────────
+  # ── Frontend: lint, unit tests, e2e & vite build ──────────────────────────
   frontend-build:
-    name: Frontend build (Node 20)
+    name: Frontend lint, tests & build (Node 20)
     runs-on: ubuntu-latest
 
     defaults:
@@ -65,8 +65,20 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests (Vitest)
+        run: npm run test
+
       - name: Build
         run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E tests (Playwright, mocked API)
+        run: npm run test:e2e
 
       - name: Upload dist artifact
         uses: actions/upload-artifact@v4
