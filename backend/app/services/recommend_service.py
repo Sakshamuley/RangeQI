@@ -279,6 +279,7 @@ def _evaluate_ev(
     )
 
     # ── Physics model (calibrated config, OSRM segments) ─────────────────────
+    luggage_kg = float(getattr(req, "luggage_kg", 0.0) or 0.0)
     phys_result = simulate_energy(
         ev=ev,
         segments=segments,
@@ -288,6 +289,7 @@ def _evaluate_ev(
         num_passengers=req.num_passengers,
         ac_on=req.ac_on,
         altitude_m=route_info.get("start_elevation_m", 0.0),
+        luggage_kg=luggage_kg,
         config=_CALIBRATED_CONFIG,
     )
 
@@ -687,27 +689,23 @@ def recommend(
         )
         results = _mark_closest(results, n=3)
 
-    # ── 7. Persist scan ───────────────────────────────────────────────────────
+    # ── 7. Persist full scan output for shareable /results/:scanId ───────────
     model_version, calib_snapshot = get_scan_provenance_snapshot()
+    route_profile = route_info.get("profile", [])[:200]
+    waypoints = route_info.get("waypoints", [])[:200]
+    req_data_quality = build_request_data_quality(route_info, ml_available=ml_available or not ev_ml_warns)
+
     scan = PredictionScan(
         session_id=session_id,
         input_json=json.dumps(req.model_dump()),
-        output_json=json.dumps({
-            "feasible_count": feasible_count,
-            "marginal_count": marginal_count,
-            "top_verdict": results[0].verdict if results else None,
-        }),
+        output_json="{}",
         model_version=model_version,
         calibrated_params_json=json.dumps(calib_snapshot),
     )
     db.add(scan)
-    db.commit()
-    db.refresh(scan)
+    db.flush()
 
-    route_profile = route_info.get("profile", [])
-    req_data_quality = build_request_data_quality(route_info, ml_available=ml_available or not ev_ml_warns)
-
-    return RecommendResponse(
+    response = RecommendResponse(
         scan_id=scan.id,
         trip_distance_km=round(trip_distance_km, 2),
         route_distance_km=round(distance_km, 2),
@@ -716,10 +714,19 @@ def recommend(
         elevation_loss_m=round(route_info["elevation_loss_m"], 1),
         required_km=required_km,
         rank_by=req.rank_by,
+        round_trip=req.round_trip,
         feasible_count=feasible_count,
         marginal_count=marginal_count,
         recommendations=results,
-        route_profile=route_profile[:200],
+        route_profile=route_profile,
+        waypoints=waypoints,
         fallback_warnings=fallback_warnings,
         data_quality=req_data_quality,
     )
+    stored_output = response.model_dump()
+    stored_output["top_verdict"] = results[0].verdict if results else None
+    scan.output_json = json.dumps(stored_output)
+    db.commit()
+    db.refresh(scan)
+
+    return response

@@ -367,6 +367,7 @@ def _predict_sync(
         num_passengers = req.num_passengers
         ac_on = req.ac_on
         round_trip = req.round_trip
+        luggage_kg = req.luggage_kg
 
     fake_req = _FakeReq()
     ml_p10s, ml_p50s, ml_p90s, ml_available, ml_vec_warns = _predict_all_evs_vectorised(

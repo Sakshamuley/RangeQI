@@ -35,6 +35,7 @@ class PredictRequest(BaseModel):
     ac_on: bool = True
     reserve_pct: float = Field(10.0, ge=5.0, le=20.0)
     round_trip: bool = False
+    luggage_kg: float = Field(0.0, ge=0.0, le=300.0)
 
     @model_validator(mode="after")
     def require_distance_or_route(self) -> "PredictRequest":
@@ -59,6 +60,7 @@ class RecommendRequest(BaseModel):
     ac_on: bool = True
     reserve_pct: float = Field(10.0, ge=5.0, le=20.0)
     round_trip: bool = False
+    luggage_kg: float = Field(0.0, ge=0.0, le=300.0)
 
 
 # ── Output schemas ────────────────────────────────────────────────────────────
@@ -160,10 +162,12 @@ class RecommendResponse(BaseModel):
     elevation_loss_m: float
     required_km: float
     rank_by: RankBy = "margin"
+    round_trip: bool = False
     feasible_count: int
     marginal_count: int = 0
     recommendations: list[EVRecommendResult]
     route_profile: list[dict] = []
+    waypoints: list[dict] = []
     fallback_warnings: list[str] = []
     data_quality: Optional[DataQualityNote] = None
 
