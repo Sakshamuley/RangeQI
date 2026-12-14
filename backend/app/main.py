@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,7 +18,7 @@ try:
 except ImportError:
     pass  # python-dotenv not installed in CI minimal env
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 # Ensure backend root is on sys.path when running as module or script
@@ -24,11 +26,12 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.database import SessionLocal, init_db
-from app.seed import seed_ev_models
 from app.api.routes import router
+from app.database import SessionLocal, init_db
+from app.logging_config import configure_logging
+from app.seed import seed_ev_models
 
-logging.basicConfig(level=logging.INFO)
+configure_logging()
 logger = logging.getLogger("rangeiq")
 
 
@@ -91,8 +94,33 @@ app.add_middleware(
     allow_credentials=False,   # never combine wildcard-like origins with credentials
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "Accept", "X-Session-Id"],
-    expose_headers=["X-Session-Id"],
+    expose_headers=["X-Session-Id", "X-Request-Id"],
 )
+
+
+@app.middleware("http")
+async def structured_request_logging(request: Request, call_next):
+    request_id = request.headers.get("X-Request-Id") or str(uuid.uuid4())[:8]
+    t0 = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    response.headers["X-Request-Id"] = request_id
+    logger.info(
+        "%s %s -> %s (%.2f ms)",
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+        extra={
+            "request_id": request_id,
+            "method": request.method,
+            "path": request.url.path,
+            "status_code": response.status_code,
+            "duration_ms": duration_ms,
+        },
+    )
+    return response
+
 
 app.include_router(router, prefix="/api/v1")
 app.include_router(router, prefix="/api")   # backward-compatible alias until frontend migrates
