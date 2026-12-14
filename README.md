@@ -102,13 +102,14 @@ Paired difference vs claimed-range baseline MAE (10,000 bootstrap resamples): **
   - Monte Carlo (all 16 cases): **14/16 = 87.5%** (Wilson 95% CI [64.0%, 96.5%]), mean width 43.4 Wh/km
   - Monte Carlo (5-case held-out test, n=11): **9/11 = 81.8%** (Wilson 95% CI [52.3%, 94.9%]), mean width 44.7 Wh/km
   - Monte Carlo (LOO out-of-sample, n=16): **14/16 = 87.5%** (Wilson 95% CI [64.0%, 96.5%]), mean width 45.3 Wh/km
-  - ML ratio quantiles (all 16 cases): **14/16 = 87.5%** (Wilson 95% CI [64.0%, 96.5%]), mean width 53.1 Wh/km
-  - ML ratio quantiles (5-case test, n=11): **10/11 = 90.9%** (Wilson 95% CI [62.3%, 98.4%]), mean width 54.4 Wh/km
+  - ML ratio quantiles (all 16 cases): **14/16 = 87.5%** (Wilson 95% CI [64.0%, 96.5%]), mean width 49.3 Wh/km
+  - ML ratio quantiles (5-case test, n=11): **10/11 = 90.9%** (Wilson 95% CI [62.3%, 98.4%]), mean width 50.3 Wh/km
 - **Simulated CV (`ML_TARGET = "ratio"` vs `"energy"`, labelled `simulated`)**:
-  - `ratio` (OOF median): MAE = 2.82 Wh/km, RMSE = 3.62 Wh/km, R² = 0.9944; held-out simulated coverage: 88.1% pre-conformal → 80.9% post-conformal (α=0.20)
-  - `energy` (OOF median): MAE = 9.41 Wh/km, RMSE = 12.22 Wh/km, R² = 0.9361
-- **5-method comparison on road tests (`n = 16`, labelled `road test`)**:
-  - **Monte Carlo band wins** on simplicity and road-test accuracy (MAE = 11.85 Wh/km, MAPE = 9.0%, width = 43.4 Wh/km, 87.5% coverage) vs physics point (12.25 Wh/km), `ml_ratio` (11.93 Wh/km, width 53.1 Wh/km, 87.5% coverage), `ml_conformal` (11.93 Wh/km, width 45.7 Wh/km, 87.5% coverage), and `ml_energy` (12.09 Wh/km, width 59.2 Wh/km, 87.5% coverage). Because `ml_ratio` is far closer to physics (`R² = 0.9944`, lower road-test error and tighter width than `ml_energy`), `ratio` is used for the fast vectorised ML runtime emulator.
+  - `ratio` (OOF median, 20 route/wind/EV features + `e_0`): MAE = 2.67 Wh/km, RMSE = 3.41 Wh/km, R² = 0.9937; held-out simulated coverage: 86.4% pre-conformal → 79.9% post-conformal (α=0.20)
+  - `energy` (OOF median): MAE = 11.18 Wh/km, RMSE = 14.43 Wh/km, R² = 0.8878 (`energy_monotonic`: MAE = 10.96 Wh/km, R² = 0.8911)
+- **Method comparison on road tests (`n = 16`, labelled `road test`) & runtime speed**:
+  - **Monte Carlo band wins** on simplicity and road-test accuracy (MAE = 11.85 Wh/km, MAPE = 8.99%, width = 43.4 Wh/km, 87.5% coverage) vs physics point (12.25 Wh/km), `ml_ratio` (12.09 Wh/km, width 49.3 Wh/km, 87.5% coverage), `ml_conformal` (12.09 Wh/km, width 42.6 Wh/km, 81.3% coverage), `ml_energy` (12.45 Wh/km, width 64.3 Wh/km), and `ml_energy_monotonic` (12.30 Wh/km, width 65.8 Wh/km). Vectorised `ml_ratio` scores all 16 EVs in **34.5 ms** vs **1,254 ms** for 1,000-draw Monte Carlo (**36.4× speedup**), so the ML layer provides runtime speed while Monte Carlo sets the accuracy reference.
+- **Model research track docs**: See [docs/SENSITIVITY_ANALYSIS.md](docs/SENSITIVITY_ANALYSIS.md) and [docs/CHANGELOG_MODEL.md](docs/CHANGELOG_MODEL.md) for sensitivity rankings and calibration experiments.
 
 ---
 

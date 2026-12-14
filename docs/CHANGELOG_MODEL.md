@@ -46,3 +46,45 @@ Top OAT swings across the 16 EVs under documented parameter spreads:
 | `crr_0150` (`Crr = 0.0150`) | -29.36 | 0.1000 (bound) | 0.3279 | 10.544 | 12.244 / 9.129% / 0.7412 | 13.780 / 10.352% / 0.7412 | **Not forced**: unmeasured parameter assumption |
 
 No calibrated parameters were altered by hand; `p_aux` remains structurally on the `0.10 kW` bound across all single-factor models until measured Cd/area or independent road-test datasets resolve the light-vs-heavy mass slope.
+
+---
+
+## Phase 6.3, 6.4 & 6.5 — Per-Segment Road-Class Speeds, Wind Vector Input & ML Alignment
+
+### Feature & Physics Changes
+1. **Per-segment speeds (`6.3`)**: `SegmentData` now accepts `speed_kmh`; `osrm_service.py` requests `annotations=speed,distance,duration` and interpolates per-segment speeds onto 500 m waypoints while summarizing `urban_fraction` (< 50 km/h), `mixed_fraction` (50–90 km/h), `highway_fraction` (≥ 90 km/h), and `speed_std_kmh`. `simulate_energy` integrates aerodynamics, auxiliary/HVAC time, and stop-and-go losses per segment.
+2. **Weather & optional request wind (`6.4`)**: `weather_service.py` extracts OpenWeatherMap `wind.speed` and `wind.deg`, projects meteorological wind-from onto route bearing (`compute_headwind_mps`), and `RecommendRequest` / `PredictRequest` accept optional `wind_speed_mps` and `wind_direction_deg` overrides.
+3. **ML layer (`6.5`)**:
+   - Extended `FEATURE_COLS` to **20** features (`+urban_fraction`, `+mixed_fraction`, `+speed_std_kmh`, `+headwind_mps`), plus `e0_wh_per_km` in `ratio` mode.
+   - Regenerated `training_data.csv` (`4,800` rows across 16 EVs × 300 multi-segment variable-speed routes with wind) and retrained via `python -m app.cli train` + `python -m app.cli validate`.
+   - Enforced `p10 <= p50 <= p90` everywhere and benchmarked `monotonic_cst` in `"energy"` mode (`kerb_weight_kg`, `drag_coefficient`, `frontal_area_m2`, `elevation_gain_per_km`, `headwind_mps` constrained `+1`).
+
+### Before vs After Metrics
+
+#### Physics & Calibration (`Autocar India`, `n = 16`, fixed scenario `headwind = 0`)
+Unchanged on flat constant-leg benchmark scenario (`calibrated_params.json`: `p_aux_kw = 0.1000 kW`, `eta_regen = 0.1277`; LOO MAE = `13.788 Wh/km`, MAPE = `10.355%`, ρ = `0.7412`; Monte Carlo 1,000-draw MAE = `11.852 Wh/km`, MAPE = `8.988%`, ρ = `0.7529`, coverage = `14/16 = 87.5%`, mean width = `43.436 Wh/km`).
+
+#### Simulated Cross-Validation (`labelled simulated`)
+
+| Model | Before (16 feats) OOF MAE / RMSE / R² | After (20 feats + multi-seg) OOF MAE / RMSE / R² |
+|---|---:|---:|
+| `ratio` (`p50`) | 2.816 / 3.620 / 0.9944 | **2.668 / 3.413 / 0.9937** |
+| `energy` (`p50`) | 9.41 / 12.22 / 0.9361 | 11.181 / 14.426 / 0.8878 |
+| `energy_monotonic` (`p50`) | — | 10.956 / 14.209 / 0.8911 |
+
+*(Direct `energy` error rises on simulated routes because multi-segment mixed speeds + ±12 m/s headwind widen trip energy variance; `ratio` normalized by `e_0` improves OOF MAE and RMSE.)*
+
+#### Road-Test Method Comparison (`Autocar India`, `n = 16`, `labelled road test`)
+
+| Method | Before MAE / MAPE / ρ / Cov (Width) | After MAE / MAPE / ρ / Cov (Width) |
+|---|---|---|
+| `physics_only` | 12.246 / 9.129% / 0.7412 / — | 12.245 / 9.129% / 0.7412 / — |
+| `monte_carlo_band` (**winner**) | 11.852 / 8.988% / 0.7529 / **87.5%** (43.44) | 11.852 / 8.988% / 0.7529 / **87.5%** (43.44) |
+| `ml_ratio` (saved emulator) | 11.927 / 9.051% / 0.7647 / 87.5% (53.12) | **12.091 / 9.094% / 0.7412** / **87.5%** (**49.28**) |
+| `ml_conformal` (`ratio` base) | 11.927 / 9.051% / 0.7647 / 87.5% (45.70) | 12.091 / 9.094% / 0.7412 / 81.25% (42.58, 1-sided 100%) |
+| `ml_energy` | 12.091 / 9.313% / 0.7588 / 87.5% (59.22) | 12.447 / 9.895% / 0.7324 / 93.75% (64.31) |
+| `ml_energy_monotonic` | — | 12.298 / 9.710% / 0.7167 / 93.75% (65.79) |
+
+**Honest Trade-off Note (Rule 6)**:
+* On `n = 16` road tests, `ml_ratio` tightened band width (`53.12 → 49.28 Wh/km`, test set `54.39 → 50.27 Wh/km`) at identical `87.5%` (14/16) coverage, while its road-test point MAE increased slightly (`11.927 → 12.091 Wh/km`, ρ `0.7647 → 0.7412`) because training shifted to variable multi-segment routes + wind rather than uniform constant speeds. Monotonic constraints helped `energy` (`MAE 12.45 → 12.30`), though `ml_ratio` remains much stronger overall (`R² = 0.9937`).
+* **Speed vs Accuracy**: `QuantilePredictor.predict_batch` evaluates 16 EVs in **34.47 ms** vs **1,253.71 ms** for 1,000-draw Monte Carlo (**36.4× faster**). The ML layer adds **runtime speed only**, not road-test accuracy; direct Monte Carlo remains the simplest and most accurate band method.
