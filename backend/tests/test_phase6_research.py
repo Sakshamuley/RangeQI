@@ -12,7 +12,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-
 from app.ml.train import FEATURE_COLS, _monotonic_cst
 from app.models import EVModel
 from app.schemas import RecommendRequest, RouteCoords
@@ -136,9 +135,9 @@ class TestWindSupport:
         assert wx["wind_direction_deg"] == pytest.approx(225.0)
 
     def test_recommend_wind_override_changes_energy(self, tmp_path):
+        from app.models import Base
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
-        from app.models import Base
 
         eng = create_engine(f"sqlite:///{tmp_path / 'wind.db'}")
         Base.metadata.create_all(eng)

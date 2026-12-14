@@ -30,7 +30,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from app.api.routes import router as api_router
 from app.database import get_db
-from app.models import Base, EVModel
+from app.models import Base
 from app.seed import SEED_CSV, load_ev_specs, seed_ev_models
 
 

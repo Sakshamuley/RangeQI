@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from app.seed import load_ev_specs
 
@@ -43,7 +43,7 @@ def compute_calibrated_params_hash(calib_path: Path | None = None) -> str:
         return "unreadable"
 
 
-def get_git_commit() -> Optional[str]:
+def get_git_commit() -> str | None:
     """Return current git short SHA if inside a git worktree, else None."""
     try:
         res = subprocess.run(
@@ -63,7 +63,7 @@ def get_git_commit() -> Optional[str]:
 
 def build_model_metadata(ml_target: str, training_row_count: int) -> dict[str, Any]:
     """Build provenance metadata saved alongside trained model artifacts."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     ev_hash = compute_ev_specs_hash()
     calib_hash = compute_calibrated_params_hash()
     commit = get_git_commit()
@@ -79,7 +79,7 @@ def build_model_metadata(ml_target: str, training_row_count: int) -> dict[str, A
     }
 
 
-def load_model_metadata(models_dir: Path) -> Optional[dict[str, Any]]:
+def load_model_metadata(models_dir: Path) -> dict[str, Any] | None:
     """Load model_metadata.json from models_dir, or None if missing/invalid."""
     meta_path = models_dir / METADATA_FILENAME
     if not meta_path.exists():
@@ -93,7 +93,7 @@ def load_model_metadata(models_dir: Path) -> Optional[dict[str, Any]]:
 
 
 def check_artifact_staleness(
-    meta: Optional[dict[str, Any]],
+    meta: dict[str, Any] | None,
     csv_path: Path | None = None,
     calib_path: Path | None = None,
 ) -> tuple[bool, list[str]]:

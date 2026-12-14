@@ -33,3 +33,10 @@ dist/
 
 # Secrets / local env
 .env
+
+# Coverage, lint & type caches
+.coverage
+backend/.coverage
+backend/coverage.xml
+.mypy_cache/
+.ruff_cache/

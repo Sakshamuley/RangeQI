@@ -16,10 +16,10 @@ BACKEND = Path(__file__).resolve().parent.parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from app.models import Base, EVModel, BODY_TYPES
-from app.database import get_db
 from app.api.routes import router
-from app.seed import validate_row, seed_ev_models
+from app.database import get_db
+from app.models import BODY_TYPES, Base, EVModel
+from app.seed import seed_ev_models, validate_row
 
 # ── In-memory test DB ─────────────────────────────────────────────────────────
 

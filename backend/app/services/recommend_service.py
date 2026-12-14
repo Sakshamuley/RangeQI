@@ -25,24 +25,23 @@ Key constants (honest assumptions):
 
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 import logging
-import math
 import time
-from typing import Any, Literal, Optional
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any, Literal
 
-import numpy as np
-import pandas as pd
 from sqlalchemy.orm import Session
 
-from app.models import BODY_TYPES, EVModel, PredictionScan
+from app.ml.predict import QuantilePredictor
+from app.models import EVModel, PredictionScan
 from app.physics_config import PhysicsConfig
 from app.schemas import (
     CarbonComparison,
     DataQualityNote,
-    EVRecommendResult,
     EnergyTermBreakdown,
+    EVRecommendResult,
     RangeQuantiles,
     RankBy,
     RecommendRequest,
@@ -51,9 +50,8 @@ from app.schemas import (
 from app.services.osrm_service import summarize_speed_profile
 from app.services.route_service import get_full_route
 from app.services.weather_service import compute_headwind_mps
-from app.simulator import EVSpecs, SegmentData, simulate_energy, range_km as phys_range_km
-from app.ml.predict import QuantilePredictor
-from app.ml.train import FEATURE_COLS
+from app.simulator import EVSpecs, SegmentData, simulate_energy
+from app.simulator import range_km as phys_range_km
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +81,7 @@ def _load_calib_config() -> PhysicsConfig:
 _CALIBRATED_CONFIG: PhysicsConfig = _load_calib_config()
 
 # Singleton ML predictor (loaded once per process)
-_predictor: Optional[QuantilePredictor] = None
+_predictor: QuantilePredictor | None = None
 
 
 def _get_predictor() -> QuantilePredictor:
@@ -132,7 +130,7 @@ def _segments_from_route(
     return result
 
 
-def _resolve_wind(route_info: dict, req: Any) -> tuple[Optional[float], Optional[float], float]:
+def _resolve_wind(route_info: dict, req: Any) -> tuple[float | None, float | None, float]:
     """
     Resolve effective (wind_speed_mps, wind_direction_deg, headwind_mps),
     honouring optional user request wind inputs over weather API values.
@@ -297,7 +295,7 @@ def build_request_data_quality(
             note="Live OSRM route, elevation profile, and weather fetched with ML quantile band.",
             reasons=[],
         )
-    level = "medium" if len(reasons) == 1 else "low"
+    level: Literal["high", "medium", "low"] = "medium" if len(reasons) == 1 else "low"
     return DataQualityNote(
         level=level,
         note=f"Fallbacks active ({len(reasons)}): {'; '.join(reasons)}.",
@@ -309,7 +307,7 @@ def _evaluate_ev(
     ev_row: EVModel,
     segments: list[SegmentData],
     route_info: dict,
-    req: RecommendRequest,
+    req: Any,
     required_km: float,
     trip_distance_km: float,
     warnings_out: list[str],
@@ -457,9 +455,9 @@ def _evaluate_ev(
 def _predict_all_evs_vectorised(
     evs: list[EVModel],
     route_info: dict,
-    req: RecommendRequest,
+    req: Any,
     segments: list[SegmentData] | None = None,
-) -> tuple[list[float], list[float], list[float], bool, list[str]]:
+) -> tuple[Sequence[float | None], Sequence[float | None], Sequence[float | None], bool, list[str]]:
     """
     Predict p10/p50/p90 Wh/km for ALL evs in a single vectorised call per model
     via QuantilePredictor.predict_batch (supports energy, ratio, conformal).
@@ -469,18 +467,18 @@ def _predict_all_evs_vectorised(
 
     if not isinstance(predictor, QuantilePredictor):
         return (
-            [None] * len(evs),  # type: ignore[list-item]
-            [None] * len(evs),  # type: ignore[list-item]
-            [None] * len(evs),  # type: ignore[list-item]
+            [None] * len(evs),
+            [None] * len(evs),
+            [None] * len(evs),
             False, [],
         )
 
     if not predictor.is_ready:
         warn = predictor._load_error or "ML model unavailable; using physics fallback."
         return (
-            [None] * len(evs),  # type: ignore[list-item]
-            [None] * len(evs),  # type: ignore[list-item]
-            [None] * len(evs),  # type: ignore[list-item]
+            [None] * len(evs),
+            [None] * len(evs),
+            [None] * len(evs),
             False, [warn],
         )
 

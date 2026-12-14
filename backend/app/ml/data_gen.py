@@ -31,7 +31,7 @@ import pandas as pd
 
 from app.physics_config import PhysicsConfig
 from app.seed import load_ev_specs  # single source of truth: ev_models_seed.csv
-from app.simulator import EVSpecs, SegmentData, simulate_energy, simulate_energy_simple
+from app.simulator import EVSpecs, SegmentData, simulate_energy
 
 logger = logging.getLogger(__name__)
 
@@ -275,10 +275,6 @@ def generate(
     )
 
     for ev_name, spec in ev_specs.items():
-        nominal_cfg = PhysicsConfig(
-            p_aux_kw=CALIB_P_AUX_KW,
-            eta_regen=CALIB_ETA_REGEN,
-        )
         nominal_ev = EVSpecs(
             battery_capacity_kwh=spec["battery_capacity_kwh"],
             usable_battery_kwh=spec["usable_battery_kwh"],
@@ -301,7 +297,7 @@ def generate(
                 segments=trip["segments"],
                 avg_speed_kmh=trip["avg_speed_kmh"],
                 temperature_c=trip["temperature_c"],
-                driving_style=trip["driving_style"],      # type: ignore[arg-type]
+                driving_style=trip["driving_style"],
                 num_passengers=trip["num_passengers"],
                 ac_on=bool(trip["ac_on"]),
                 config=nom_cfg_with_wind,
@@ -336,7 +332,7 @@ def generate(
                     segments=trip["segments"],
                     avg_speed_kmh=trip["avg_speed_kmh"],
                     temperature_c=trip["temperature_c"],
-                    driving_style=trip["driving_style"],      # type: ignore[arg-type]
+                    driving_style=trip["driving_style"],
                     num_passengers=trip["num_passengers"],
                     ac_on=bool(trip["ac_on"]),
                     config=cfg,

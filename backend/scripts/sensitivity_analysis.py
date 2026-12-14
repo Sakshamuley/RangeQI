@@ -17,10 +17,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
-from dataclasses import replace
-from datetime import datetime, timezone
-from pathlib import Path
 import sys
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -34,7 +34,6 @@ from app.physics_config import PhysicsConfig
 from app.seed import load_ev_specs
 from app.simulator import EVSpecs, simulate_energy_simple
 from app.validation import SCENARIO, _predict_wh_per_km, load_calibrated_config
-
 
 DEFAULT_OUT_MD = _REPO_ROOT / "docs" / "SENSITIVITY_ANALYSIS.md"
 
@@ -315,7 +314,7 @@ def render_markdown(
     regime_rows: list[dict[str, Any]],
     mc_summary: dict[str, Any],
 ) -> str:
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     lines = [
         "# RangeIQ Physics Sensitivity Analysis",
         "",
@@ -372,9 +371,9 @@ def render_markdown(
         "",
         "## 4. Key Takeaways",
         "",
-        f"1. **Top OAT drivers (Wh/km swing)**: "
+        "1. **Top OAT drivers (Wh/km swing)**: "
         + ", ".join(f"`{r['name']}` ({r['mean_total_swing_wh_km']:.1f} Wh/km)" for r in top_oat) + ".",
-        f"2. **Top Monte Carlo variance drivers**: "
+        "2. **Top Monte Carlo variance drivers**: "
         + ", ".join(f"`{r['parameter']}` ({r['variance_share_pct']:.1f}%)" for r in top_mc) + ".",
         "3. **Regime dependence**: Headwind (`v_wind_mps`) dominates at highway speed (quadratic aero term `(v + v_wind)^2`), "
         "`crr` stays consistently large across all flat-road speeds, `eta_regen` mostly matters in hilly/urban stop-and-go regimes, "

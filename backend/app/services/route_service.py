@@ -13,15 +13,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.services.elevation_service import get_elevation_profile
 from app.services.osrm_service import (
     SEGMENT_LENGTH_M,
     fetch_osrm_route,
-    haversine_m,
     summarize_speed_profile,
 )
-from app.services.elevation_service import get_elevation_profile
 from app.services.weather_service import (
-    SEASON_TEMPS,
     compute_headwind_mps,
     fetch_temperature,
     route_bearing_deg,

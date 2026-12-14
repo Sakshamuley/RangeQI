@@ -9,7 +9,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -27,7 +27,6 @@ from app.database import get_db
 from app.models import Base, EVModel
 from app.seed import seed_ev_models
 from app.simulator import EVSpecs
-
 
 TINY_EV = EVSpecs(
     battery_capacity_kwh=45.0,
@@ -64,8 +63,8 @@ def client(db):
 
 
 def _train_temp_models(tmp_path):
-    from app.ml.data_gen import generate
     import app.ml.train as train_mod
+    from app.ml.data_gen import generate
 
     csv_path = tmp_path / "td.csv"
     generate(n_trips=3, n_mc=4, seed=7, output_path=csv_path)

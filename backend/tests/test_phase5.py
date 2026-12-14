@@ -10,33 +10,21 @@ Strategy:
 
 from __future__ import annotations
 
-import json
-import math
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
-
 from app.ml.data_gen import (
-    N_MC_SAMPLES,
-    N_TRIPS_PER_EV,
-    TERRAIN_CLASSES,
-    TERRAIN_PROBS,
-    ROAD_CLASS_SPEED,
-    ROAD_CLASS_PROBS,
-    SEASON_TEMP_RANGE,
-    SEASON_PROBS,
-    generate,
     _sample_config,
     _sample_trip,
+    generate,
 )
-from app.ml.train import FEATURE_COLS, QUANTILES, train, _make_model
-from app.ml.predict import QuantilePredictor, QuantilePrediction
+from app.ml.predict import QuantilePrediction, QuantilePredictor
+from app.ml.train import FEATURE_COLS, _make_model, train
 from app.physics_config import PhysicsConfig
 from app.simulator import EVSpecs
 from app.validation import EV_SPECS
-
 
 RNG = np.random.default_rng(99)
 
@@ -320,8 +308,8 @@ class TestQuantilePredictor:
         csv_path = tmp_path / "td.csv"
         df.to_csv(csv_path, index=False)
 
-        import app.ml.train as train_mod
         import app.ml.predict as predict_mod
+        import app.ml.train as train_mod
 
         orig_train_models = train_mod.MODELS_DIR
         orig_pred_models  = predict_mod.MODELS_DIR
@@ -451,13 +439,13 @@ class TestPhase4RatioAndConformal:
         assert (df["p50_ratio"] <= df["p90_ratio"]).all()
 
     def test_train_ratio_mode_and_predict_conformal(self, tmp_path):
-        df = generate(n_trips=4, n_mc=4, seed=12, output_path=tmp_path / "td_ratio.csv")
+        generate(n_trips=4, n_mc=4, seed=12, output_path=tmp_path / "td_ratio.csv")
         csv_path = tmp_path / "td_ratio.csv"
         models_dir = tmp_path / "models_ratio"
         results_path = tmp_path / "br_ratio.json"
 
-        import app.ml.train as train_mod
         import app.ml.predict as predict_mod
+        import app.ml.train as train_mod
         orig_tm, orig_pm, orig_res = train_mod.MODELS_DIR, predict_mod.MODELS_DIR, train_mod.RESULTS_PATH
         train_mod.MODELS_DIR = models_dir
         predict_mod.MODELS_DIR = models_dir
@@ -503,13 +491,12 @@ class TestPhase5Concurrency:
         from unittest.mock import AsyncMock, patch
 
         import httpx
-        from fastapi import FastAPI
-        from sqlalchemy import create_engine, event
-        from sqlalchemy.orm import sessionmaker
-
         from app.api.routes import router as api_router
         from app.database import get_db
         from app.models import Base, EVModel
+        from fastapi import FastAPI
+        from sqlalchemy import create_engine, event
+        from sqlalchemy.orm import sessionmaker
 
         db_path = tmp_path / "conc_test.db"
         test_engine = create_engine(

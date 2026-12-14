@@ -27,14 +27,27 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Run tests
-        run: python -m pytest tests/ -v --tb=short
+      - name: Lint (ruff)
+        run: ruff check app scripts tests
+
+      - name: Type check (mypy)
+        run: mypy app
+
+      - name: Run tests with coverage
+        run: python -m pytest tests/ -v --tb=short --cov=app --cov-report=term-missing --cov-report=xml
         env:
           # All external APIs are mocked in tests; keys are not needed.
           OPENWEATHER_API_KEY: ""
           FRONTEND_ORIGIN: "http://localhost:5173"
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
 
       - name: Upload test results on failure
         if: failure()

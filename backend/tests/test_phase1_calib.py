@@ -175,17 +175,6 @@ class TestCheckOnBound:
 
     def test_passes_for_interior_values(self):
         self._check(0.5, 0.3)
-
-    def test_raises_on_eta_lower_bound(self):
-        with pytest.raises(ValueError, match="eta_regen"):
-            self._check(1.0, 0.055)   # 0.055 <= 0.05 + 0.01
-
-    def test_raises_on_eta_upper_bound(self):
-        with pytest.raises(ValueError, match="eta_regen"):
-            self._check(1.0, 0.945)   # 0.945 >= 0.95 - 0.01
-
-    def test_passes_for_interior_values(self):
-        # Should not raise for clearly interior values
         self._check(1.0, 0.5)
 
 
@@ -202,6 +191,7 @@ class TestConsumersLoadFromJSON:
     def test_predict_uses_json(self):
         """predict._CALIBRATED_CONFIG should come from load_calibrated_config."""
         import importlib
+
         import app.ml.predict as predict_mod
         from app.physics_config import PhysicsConfig
 
@@ -214,6 +204,7 @@ class TestConsumersLoadFromJSON:
     def test_recommend_uses_json(self):
         """recommend_service._CALIBRATED_CONFIG should come from load_calibrated_config."""
         import importlib
+
         import app.services.recommend_service as rec_mod
         from app.physics_config import PhysicsConfig
 
@@ -254,7 +245,7 @@ class TestGridProfile:
     """Grid profile must have GRID_P_AUX_N x GRID_ETA_N entries."""
 
     def test_profile_shape(self):
-        from app.validation import GRID_P_AUX_N, GRID_ETA_N
+        from app.validation import GRID_ETA_N, GRID_P_AUX_N
         with open(CALIBRATED_PARAMS_JSON, encoding="utf-8") as fh:
             params = json.load(fh)
         expected = GRID_P_AUX_N * GRID_ETA_N
@@ -280,6 +271,7 @@ class TestGridProfile:
     def test_data_gen_reads_bootstrap_std(self):
         """data_gen module must load bootstrap std from calibrated_params.json."""
         import importlib
+
         import app.ml.data_gen as dg_mod
 
         with open(CALIBRATED_PARAMS_JSON, encoding="utf-8") as fh:

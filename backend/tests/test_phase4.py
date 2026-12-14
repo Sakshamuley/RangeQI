@@ -13,18 +13,12 @@ Tests cover:
 
 from __future__ import annotations
 
-import json
-import math
-from pathlib import Path
-
 import pytest
-
+from app.physics_config import PhysicsConfig
 from app.validation import (
     CALIBRATION_CASES,
     EV_SPECS,
-    SCENARIO,
     VALIDATION_CSV,
-    VALIDATION_JSON,
     _calibrate,
     _gaadify_cross_check,
     _load_validation_cases,
@@ -33,9 +27,7 @@ from app.validation import (
     _predict_wh_per_km,
     _sensitivity,
     _spearman,
-    run_validation,
 )
-from app.physics_config import PhysicsConfig
 
 PRIOR_CONFIG = PhysicsConfig()   # p_aux=0.25, eta_regen=0.65
 
@@ -155,7 +147,7 @@ class TestCalibration:
 
     def test_calibrated_params_in_bounds(self):
         """Calibrated params must be in the widened search bounds."""
-        from app.validation import P_AUX_LO, P_AUX_HI, ETA_LO, ETA_HI
+        from app.validation import ETA_HI, ETA_LO, P_AUX_HI, P_AUX_LO
         cases = _load_validation_cases()
         calib = [c for c in cases if c["ev_name"] in CALIBRATION_CASES]
         p_aux, eta_regen, _ = _calibrate(calib)

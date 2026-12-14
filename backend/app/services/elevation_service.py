@@ -153,9 +153,10 @@ async def fetch_elevations_batched(
         for i in range(0, len(waypoints), ELEVATION_BATCH_SIZE):
             batch = waypoints[i: i + ELEVATION_BATCH_SIZE]
             locations = [{"latitude": w["lat"], "longitude": w["lon"]} for w in batch]
-            batch_elevs = await call_with_retry(
-                "elevation", lambda locs=locations: _elevation_post(locs)
-            )
+            async def _fetch_batch(locs: list[dict] = locations) -> list[float]:
+                return await _elevation_post(locs)
+
+            batch_elevs = await call_with_retry("elevation", _fetch_batch)
             elevations.extend(batch_elevs)
         logger.info("Open-Elevation: fetched %d elevations", len(elevations))
         from app.services.service_status import record_service_status

@@ -12,7 +12,6 @@ import os
 import threading
 import time
 from collections import defaultdict, deque
-from typing import Deque
 
 from fastapi import HTTPException, Request
 
@@ -24,7 +23,7 @@ class SlidingWindowRateLimiter:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
         self._lock = threading.Lock()
-        self._hits: dict[tuple[str, str], Deque[float]] = defaultdict(deque)
+        self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
 
     def configure(self, max_requests: int, window_seconds: int | None = None) -> None:
         with self._lock:

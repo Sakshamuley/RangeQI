@@ -20,22 +20,17 @@ Hand-calculation reference (flat road, constant speed, no stops):
 
 from __future__ import annotations
 
-import math
-import pytest
-
+from app.physics_config import DEFAULT_CONFIG, PhysicsConfig
 from app.simulator import (
     EVSpecs,
     SegmentData,
-    EnergyBreakdown,
-    simulate_energy,
-    simulate_energy_simple,
-    segments_from_elevation_totals,
     air_density_kg_m3,
     hvac_power_kw,
     range_km,
+    segments_from_elevation_totals,
+    simulate_energy,
+    simulate_energy_simple,
 )
-from app.physics_config import PhysicsConfig, DEFAULT_CONFIG
-
 
 # ── Shared fixtures ───────────────────────────────────────────────────────────
 
@@ -302,8 +297,6 @@ class TestDescentRegen:
         loss_m = 500.0   # 5% grade — steep enough for F_total < 0 (regen mode)
         # At 60 km/h (16.67 m/s): F_aero≈125N, F_roll≈151N total≈276N
         # F_grade = 1400×9.81×sin(atan(0.05)) ≈ 683N → F_total ≈ -407N → regen
-        m = NEXON_SPECS.kerb_weight_kg
-
         cfg = NO_STOPS_NO_HVAC
         segs = downhill_segments(distance_km, loss_m)
         result = simulate_energy(

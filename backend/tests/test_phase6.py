@@ -8,29 +8,24 @@ quantiles so tests are deterministic.
 
 from __future__ import annotations
 
-import json
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from app.database import get_db
+from app.models import Base, EVModel
+from app.services.recommend_service import (
+    ELECTRICITY_PRICE_INR_PER_KWH,
+    GRID_EMISSION_KG_CO2_PER_KWH,
+    PETROL_EMISSION_KG_CO2_PER_L,
+    _carbon,
+    _evaluate_ev,
+    _verdict,
+)
+from app.simulator import SegmentData
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-
-from app.database import get_db
-from app.models import Base, EVModel
-from app.schemas import RecommendRequest, RouteCoords
-from app.services.recommend_service import (
-    _carbon,
-    _evaluate_ev,
-    _verdict,
-    ELECTRICITY_PRICE_INR_PER_KWH,
-    GRID_EMISSION_KG_CO2_PER_KWH,
-    PETROL_EMISSION_KG_CO2_PER_L,
-)
-from app.simulator import EVSpecs, SegmentData
-
 
 # ── Test DB fixture ────────────────────────────────────────────────────────────
 
@@ -90,8 +85,8 @@ def client(db):
     test session.  This matches the Phase 1/2 test pattern and avoids the
     lifespan's seed_ev_models call touching the real rangeiq.db file.
     """
-    from fastapi import FastAPI
     from app.api.routes import router as api_router
+    from fastapi import FastAPI
 
     test_app = FastAPI()
     test_app.include_router(api_router, prefix="/api")
@@ -463,7 +458,7 @@ class TestPhase6Ranking:
     """Tests for marginal_count, tie groups, closest EVs, and tiebreaking."""
 
     def _make_ev_result(self, verdict, margin_km, trip_energy_kwh=10.0, price=None, ev_id=None):
-        from app.schemas import EVRecommendResult, RangeQuantiles, EnergyTermBreakdown, CarbonComparison
+        from app.schemas import CarbonComparison, EnergyTermBreakdown, EVRecommendResult, RangeQuantiles
         return EVRecommendResult(
             ev_model_id=ev_id or hash(verdict + str(margin_km)) % 10000,
             model_name=f"EV_{verdict}_{margin_km}",
@@ -531,7 +526,7 @@ class TestPhase6Ranking:
 
     def test_tie_groups_assigned(self):
         """EVs whose P10 relative margins differ by < TIE_MARGIN_REL (0.05) share a tie_group."""
-        from app.services.recommend_service import _assign_tie_groups, TIE_MARGIN_REL
+        from app.services.recommend_service import TIE_MARGIN_REL, _assign_tie_groups
         assert TIE_MARGIN_REL == pytest.approx(0.05)
         results = [
             self._make_ev_result("Suitable", 20.0, ev_id=1),    # 20 / 200 = 10.0%

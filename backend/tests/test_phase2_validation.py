@@ -5,10 +5,8 @@ from __future__ import annotations
 
 import json
 import math
-from pathlib import Path
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Helpers / fixtures
@@ -43,6 +41,7 @@ def calib_json(tmp_path):
 class TestValidationCsvColumns:
     def test_has_independent_source_url_column(self):
         import csv
+
         from app.validation import VALIDATION_CSV
         with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
@@ -53,6 +52,7 @@ class TestValidationCsvColumns:
     def test_autocar_rows_have_empty_independent_source_url(self):
         """All 16 Autocar rows should have an empty independent_source_url (not filled in)."""
         import csv
+
         from app.validation import VALIDATION_CSV
         with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f):
@@ -66,6 +66,7 @@ class TestValidationCsvColumns:
 
     def test_exactly_16_autocar_rows(self):
         import csv
+
         from app.validation import VALIDATION_CSV
         with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
             rows = [r for r in csv.DictReader(f) if "Gaadify" not in r["ev_name"]]
@@ -91,6 +92,7 @@ class TestMissingSourcesReporter:
 
     def test_custom_csv_with_one_filled(self, tmp_path):
         import csv
+
         from app.validation import VALIDATION_CSV, check_missing_independent_sources
         # Read original
         with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
@@ -197,9 +199,7 @@ class TestLOOValidation:
 
 class TestBootstrapCI:
     def test_bootstrap_ci_has_required_keys(self):
-        from app.validation import (
-            _bootstrap_ci_metrics, _load_validation_cases, load_calibrated_config
-        )
+        from app.validation import _bootstrap_ci_metrics, _load_validation_cases, load_calibrated_config
         try:
             config = load_calibrated_config()
         except FileNotFoundError:
@@ -219,9 +219,7 @@ class TestBootstrapCI:
             assert "mean" in result[metric]
 
     def test_bootstrap_ci_ordered(self):
-        from app.validation import (
-            _bootstrap_ci_metrics, _load_validation_cases, load_calibrated_config
-        )
+        from app.validation import _bootstrap_ci_metrics, _load_validation_cases, load_calibrated_config
         try:
             config = load_calibrated_config()
         except FileNotFoundError:

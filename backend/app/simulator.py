@@ -39,7 +39,7 @@ References:
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 from app.physics_config import DEFAULT_CONFIG, PhysicsConfig
@@ -80,7 +80,7 @@ class EVSpecs:
     motor_power_kw: float
 
     @classmethod
-    def from_ev_model(cls, ev) -> "EVSpecs":
+    def from_ev_model(cls, ev) -> EVSpecs:
         """Build EVSpecs from a SQLAlchemy EVModel row."""
         usable = ev.usable_battery_kwh or ev.battery_capacity_kwh * 0.95
         return cls(

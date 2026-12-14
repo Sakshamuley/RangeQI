@@ -20,11 +20,10 @@ Usage:
 """
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 import math
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -39,9 +38,9 @@ from app.seed import load_ev_specs
 from app.simulator import (
     EVSpecs,
     G,
+    _stops_per_km,
     air_density_kg_m3,
     hvac_power_kw,
-    _stops_per_km,
 )
 from app.validation import (
     BOUND_TOL_ETA,

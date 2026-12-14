@@ -40,7 +40,7 @@ import logging
 import math
 import os
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 
 import joblib
 import numpy as np
@@ -516,7 +516,7 @@ def _predict_ml_road_case(
 
     w_c = SCENARIO["city_fraction"]
     w_h = 1.0 - w_c
-    return tuple(w_c * leg_preds[0][j] + w_h * leg_preds[1][j] for j in range(4))  # type: ignore[return-value]
+    return tuple(w_c * leg_preds[0][j] + w_h * leg_preds[1][j] for j in range(4))
 
 
 def _road_test_metrics(
@@ -561,6 +561,7 @@ def _benchmark_runtime_speed(bundle: dict, n_mc_draws: int = 1000) -> dict:
     Compare wall-clock latency to score all EVs via vectorised ML batch vs direct Monte Carlo.
     """
     import time
+
     from app.ml.data_gen import _sample_config
     from app.seed import load_ev_specs
     from app.simulator import EVSpecs, simulate_energy_simple
@@ -611,8 +612,8 @@ def _benchmark_runtime_speed(bundle: dict, n_mc_draws: int = 1000) -> dict:
 
 
 def _evaluate_road_test_suite(
-    bundle_energy: Optional[dict],
-    bundle_ratio: Optional[dict],
+    bundle_energy: dict | None,
+    bundle_ratio: dict | None,
 ) -> dict:
     """
     Compare physics only, Monte Carlo band, energy-target model, ratio-target

@@ -95,9 +95,8 @@ class TestUpstreamResilience:
 
     @pytest.mark.anyio
     async def test_osrm_timeout_triggers_fallback_warning_in_full_route(self, monkeypatch):
-        import app.services.osrm_service as osrm_svc
         import app.services.elevation_service as elev_svc
-        import app.services.weather_service as wx_svc
+        import app.services.osrm_service as osrm_svc
         from app.services.route_service import get_full_route
 
         async def _timeout_osrm(url: str):

@@ -13,9 +13,7 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sys
 from pathlib import Path
-from typing import Optional
 
 from app.database import SessionLocal, init_db
 from app.seed import seed_ev_models
@@ -39,10 +37,10 @@ def cmd_seed() -> dict[str, int]:
 
 
 def cmd_generate_data(
-    n_trips: Optional[int] = None,
-    n_mc: Optional[int] = None,
-    seed: Optional[int] = None,
-    output_path: Optional[Path] = None,
+    n_trips: int | None = None,
+    n_mc: int | None = None,
+    seed: int | None = None,
+    output_path: Path | None = None,
 ) -> Path:
     """Generate Monte Carlo synthetic training dataset."""
     from app.ml.data_gen import (
@@ -64,7 +62,7 @@ def cmd_generate_data(
     return out
 
 
-def cmd_train(target: Optional[str] = None, data_path: Optional[Path] = None) -> dict:
+def cmd_train(target: str | None = None, data_path: Path | None = None) -> dict:
     """Train quantile ML models, write conformal thresholds + model metadata."""
     from app.ml.train import train
 

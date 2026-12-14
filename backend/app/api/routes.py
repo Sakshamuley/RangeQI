@@ -6,7 +6,6 @@ import json
 import logging
 import uuid
 from pathlib import Path
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -17,20 +16,17 @@ from app.database import get_db
 from app.models import BODY_TYPES, EVModel, PredictionScan
 from app.schemas import (
     EVModelOut,
+    EVPredictionResult,
     PredictRequest,
     PredictResponse,
     RecommendRequest,
     RecommendResponse,
-    EVPredictionResult,
-    RangeQuantiles,
-    EnergyTermBreakdown,
-    CarbonComparison,
 )
-from app.services.route_service import get_full_route
-from app.services.recommend_service import recommend as _recommend_sync
 from app.services.geocoding_service import geocode
 from app.services.rate_limiter import limit_geocode, limit_predict, limit_recommend
+from app.services.recommend_service import recommend as _recommend_sync
 from app.services.resilience import CircuitBreakerOpenError
+from app.services.route_service import get_full_route
 
 SESSION_COOKIE_NAME = "rangeiq_session"
 SESSION_HEADER_NAME = "X-Session-Id"
@@ -43,7 +39,7 @@ BENCHMARK_JSON  = BACKEND_ROOT / "data" / "benchmark_results.json"
 VALIDATION_JSON = BACKEND_ROOT / "data" / "validation_results.json"
 
 
-def _extract_session_id(request: Request) -> Optional[str]:
+def _extract_session_id(request: Request) -> str | None:
     hdr = (request.headers.get(SESSION_HEADER_NAME) or "").strip()
     if hdr:
         return hdr[:64]
@@ -72,10 +68,10 @@ def _attach_session(response: Response, session_id: str) -> None:
 
 @router.get("/ev-models", response_model=list[EVModelOut])
 def list_ev_models(
-    body_type: Optional[str] = Query(None),
-    price_min: Optional[float] = Query(None, ge=0),
-    price_max: Optional[float] = Query(None, ge=0),
-    seats_min: Optional[int] = Query(None, ge=1),
+    body_type: str | None = Query(None),
+    price_min: float | None = Query(None, ge=0),
+    price_max: float | None = Query(None, ge=0),
+    seats_min: int | None = Query(None, ge=1),
     db: Session = Depends(get_db),
 ):
     """
@@ -166,11 +162,11 @@ async def geocode_place(place: str, db: Session = Depends(get_db)):
     try:
         lat, lon = await geocode(place, db=db)
     except ValueError as exc:
-        raise HTTPException(404, str(exc))
+        raise HTTPException(404, str(exc)) from exc
     except CircuitBreakerOpenError as exc:
-        raise HTTPException(503, str(exc))
+        raise HTTPException(503, str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(502, f"Geocoding failed: {exc}")
+        raise HTTPException(502, f"Geocoding failed: {exc}") from exc
     return {"place": place, "lat": lat, "lon": lon}
 
 
@@ -341,15 +337,15 @@ def _predict_sync(
     req: PredictRequest,
     db: Session,
     route_info: dict,
-    session_id: Optional[str] = None,
+    session_id: str | None = None,
 ) -> PredictResponse:
     """Blocking DB + physics + ML evaluation for POST /api/predict (runs in threadpool)."""
     from app.services.recommend_service import (
-        build_request_data_quality,
-        get_scan_provenance_snapshot,
-        _segments_from_route,
         _evaluate_ev,
         _predict_all_evs_vectorised,
+        _segments_from_route,
+        build_request_data_quality,
+        get_scan_provenance_snapshot,
     )
 
     api_warnings: list[str] = list(route_info.get("fallback_warnings", []))
@@ -375,7 +371,7 @@ def _predict_sync(
 
     fake_req = _FakeReq()
     ml_p10s, ml_p50s, ml_p90s, ml_available, ml_vec_warns = _predict_all_evs_vectorised(
-        evs, route_info, fake_req, segments=segments  # type: ignore[arg-type]
+        evs, route_info, fake_req, segments=segments
     )
     if not ml_available:
         for w in ml_vec_warns:

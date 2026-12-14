@@ -7,7 +7,6 @@ Async tests use the anyio backend (already installed as a FastAPI dependency).
 
 from __future__ import annotations
 
-import math
 import sys
 from pathlib import Path
 
@@ -371,9 +370,9 @@ async def test_weather_success(monkeypatch):
 class TestCacheHelpers:
     def _make_db(self):
         """Create a minimal in-memory SQLite session for cache tests."""
+        from app.models import Base
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
-        from app.models import Base
         engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
         Base.metadata.create_all(bind=engine)
         Session = sessionmaker(bind=engine)
@@ -393,9 +392,10 @@ class TestCacheHelpers:
         assert result == data
 
     def test_expired_entry_returns_none(self):
-        from app.services.cache import cache_get, cache_set
-        from app.models import ApiCache
         from datetime import datetime, timedelta
+
+        from app.models import ApiCache
+        from app.services.cache import cache_get, cache_set
         db = self._make_db()
         data = {"x": 1}
         cache_set(db, "old:key", data, ttl_seconds=60)

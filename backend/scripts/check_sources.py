@@ -6,6 +6,7 @@ Usage:
     python scripts/check_sources.py
 """
 from __future__ import annotations
+
 import sys
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_ROOT))
 
-from app.validation import check_missing_independent_sources, VALIDATION_CSV
+from app.validation import VALIDATION_CSV, check_missing_independent_sources
 
 
 def main() -> None:

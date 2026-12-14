@@ -64,8 +64,8 @@ def _parse_float(value: str, field: str) -> float:
     """Convert CSV string to float; raise ValueError on failure."""
     try:
         return float(value.strip())
-    except (ValueError, AttributeError):
-        raise ValueError(f"Field '{field}' must be a number, got: {value!r}")
+    except (ValueError, AttributeError) as exc:
+        raise ValueError(f"Field '{field}' must be a number, got: {value!r}") from exc
 
 
 def _parse_float_optional(value: str) -> float | None:

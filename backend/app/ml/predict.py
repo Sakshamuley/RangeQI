@@ -16,15 +16,13 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field, replace
-from pathlib import Path
-from typing import Optional
 
 import numpy as np
 
+from app.ml.metadata import check_artifact_staleness, load_model_metadata
+from app.ml.train import MODELS_DIR
 from app.physics_config import PhysicsConfig
 from app.simulator import EVSpecs, SegmentData, simulate_energy, simulate_energy_simple
-from app.ml.metadata import check_artifact_staleness, load_model_metadata
-from app.ml.train import FEATURE_COLS, MODELS_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -65,12 +63,12 @@ class QuantilePredictor:
     """
 
     def __init__(self) -> None:
-        self._models: Optional[dict] = None
+        self._models: dict | None = None
         self._meta: dict = {"ml_target": "energy"}
-        self._artifact_metadata: Optional[dict] = None
+        self._artifact_metadata: dict | None = None
         self._is_stale: bool = False
         self._stale_reasons: list[str] = []
-        self._load_error: Optional[str] = None
+        self._load_error: str | None = None
         self._try_load()
 
     def _try_load(self) -> None:
@@ -131,11 +129,11 @@ class QuantilePredictor:
         return self._models is not None and not self._is_stale
 
     @property
-    def artifact_metadata(self) -> Optional[dict]:
+    def artifact_metadata(self) -> dict | None:
         return dict(self._artifact_metadata) if self._artifact_metadata else None
 
     @property
-    def version(self) -> Optional[str]:
+    def version(self) -> str | None:
         if self._artifact_metadata and self._artifact_metadata.get("version"):
             return str(self._artifact_metadata["version"])
         if self._meta.get("model_version"):
@@ -159,7 +157,7 @@ class QuantilePredictor:
         driving_style: str,
         headwind_mps: float = 0.0,
         luggage_kg: float = 0.0,
-        segments: Optional[list[SegmentData]] = None,
+        segments: list[SegmentData] | None = None,
     ) -> float:
         eff_cfg = replace(_CALIBRATED_CONFIG, v_wind_mps=float(headwind_mps))
         if segments:
@@ -205,13 +203,13 @@ class QuantilePredictor:
         driving_style: str = "normal",
         elevation_gain_m: float = 0.0,
         elevation_loss_m: float = 0.0,
-        apply_conformal: Optional[bool] = None,
-        urban_fraction: Optional[float] = None,
-        mixed_fraction: Optional[float] = None,
+        apply_conformal: bool | None = None,
+        urban_fraction: float | None = None,
+        mixed_fraction: float | None = None,
         speed_std_kmh: float = 0.0,
         headwind_mps: float = 0.0,
         luggage_kg: float = 0.0,
-        segments: Optional[list[SegmentData]] = None,
+        segments: list[SegmentData] | None = None,
     ) -> tuple[list[float], list[float], list[float], str, list[str]]:
         """
         Vectorised batch prediction for N candidate EVs sharing trip features.
@@ -234,7 +232,8 @@ class QuantilePredictor:
         else:
             mixed_frac = float(mixed_fraction)
 
-        if self.is_ready:
+        if self.is_ready and self._models is not None:
+            models = self._models
             mode = self.ml_target
             rows = []
             e0_list: list[float] = []
@@ -271,10 +270,10 @@ class QuantilePredictor:
                     row.append(e0)
                 rows.append(row)
 
-            X = np.asarray(rows, dtype=float)
-            p10_arr = np.asarray(self._models["p10"].predict(X), dtype=float)
-            p50_arr = np.asarray(self._models["p50"].predict(X), dtype=float)
-            p90_arr = np.asarray(self._models["p90"].predict(X), dtype=float)
+            X = np.array(rows, dtype=float)
+            p10_arr = np.array(models["p10"].predict(X), dtype=float)
+            p50_arr = np.array(models["p50"].predict(X), dtype=float)
+            p90_arr = np.array(models["p90"].predict(X), dtype=float)
 
             p10_arr = np.minimum(p10_arr, p50_arr)
             p90_arr = np.maximum(p90_arr, p50_arr)
@@ -338,13 +337,13 @@ class QuantilePredictor:
         driving_style: str = "normal",
         elevation_gain_m: float = 0.0,
         elevation_loss_m: float = 0.0,
-        apply_conformal: Optional[bool] = None,
-        urban_fraction: Optional[float] = None,
-        mixed_fraction: Optional[float] = None,
+        apply_conformal: bool | None = None,
+        urban_fraction: float | None = None,
+        mixed_fraction: float | None = None,
         speed_std_kmh: float = 0.0,
         headwind_mps: float = 0.0,
         luggage_kg: float = 0.0,
-        segments: Optional[list[SegmentData]] = None,
+        segments: list[SegmentData] | None = None,
     ) -> QuantilePrediction:
         """
         Predict p10/p50/p90 Wh/km.  Falls back to physics model if ML is unavailable.

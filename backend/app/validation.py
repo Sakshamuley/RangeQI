@@ -38,8 +38,9 @@ import csv
 import json
 import logging
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import scipy.optimize
@@ -95,7 +96,7 @@ EV_SPECS: dict[str, dict[str, float]] = load_ev_specs()
 
 # -- Fixed validation scenario ------------------------------------------------
 
-SCENARIO = {
+SCENARIO: dict[str, Any] = {
     "description": (
         "50% city (avg 35 km/h, urban stops) + 50% highway (avg 80 km/h); "
         "flat road; 28 degrees C; 2 occupants; AC on"
@@ -125,7 +126,7 @@ CALIBRATION_CASES = {
 def _predict_wh_per_km(
     ev_name: str,
     config: PhysicsConfig,
-    city_fraction: float = SCENARIO["city_fraction"],
+    city_fraction: float | None = None,
 ) -> float:
     """
     Predict Wh/km for a single EV using the fixed scenario.
@@ -133,27 +134,28 @@ def _predict_wh_per_km(
     """
     specs = load_ev_specs()[ev_name]
     ev = EVSpecs(**specs)
-    d = SCENARIO["distance_per_leg_km"]
-    t = SCENARIO["temperature_c"]
-    n = SCENARIO["num_passengers"]
-    ac = SCENARIO["ac_on"]
-    gain = SCENARIO["elevation_gain_m"]
-    loss = SCENARIO["elevation_loss_m"]
+    d = float(SCENARIO["distance_per_leg_km"])
+    t = float(SCENARIO["temperature_c"])
+    n = int(SCENARIO["num_passengers"])
+    ac = bool(SCENARIO["ac_on"])
+    gain = float(SCENARIO["elevation_gain_m"])
+    loss = float(SCENARIO["elevation_loss_m"])
+    cf = float(SCENARIO["city_fraction"]) if city_fraction is None else float(city_fraction)
 
     city = simulate_energy_simple(
         ev, d, gain, loss,
-        avg_speed_kmh=SCENARIO["city_speed_kmh"],
+        avg_speed_kmh=float(SCENARIO["city_speed_kmh"]),
         temperature_c=t, num_passengers=n, ac_on=ac,
         config=config,
     )
     hw = simulate_energy_simple(
         ev, d, gain, loss,
-        avg_speed_kmh=SCENARIO["highway_speed_kmh"],
+        avg_speed_kmh=float(SCENARIO["highway_speed_kmh"]),
         temperature_c=t, num_passengers=n, ac_on=ac,
         config=config,
     )
-    hw_fraction = 1.0 - city_fraction
-    return city_fraction * city.total_wh_per_km + hw_fraction * hw.total_wh_per_km
+    hw_fraction = 1.0 - cf
+    return cf * city.total_wh_per_km + hw_fraction * hw.total_wh_per_km
 
 
 # -- Data loading -------------------------------------------------------------
@@ -600,7 +602,7 @@ def _write_calibrated_params(
         "calib_case_names": sorted(CALIBRATION_CASES),
         "grid_shape": [GRID_P_AUX_N, GRID_ETA_N],
         "grid_profile": grid_profile,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "source_note": (
             "Calibrated on 5 cases (Autocar India Apr 2026) using grid search "
             f"({GRID_P_AUX_N}x{GRID_ETA_N}) + Nelder-Mead local refinement. "
@@ -806,8 +808,8 @@ def _compute_mc_coverage_from_centres(
     from app.ml.data_gen import (  # noqa: PLC0415
         CALIB_ETA_STD,
         CALIB_P_AUX_STD,
-        _sample_config as _sample_cfg,
     )
+    from app.ml.data_gen import _sample_config as _sample_cfg
 
     rng = np.random.default_rng(seed)
     details: list[dict] = []
@@ -924,7 +926,7 @@ def _band_coverage_ml(cases: list[dict]) -> dict:
     Falls back gracefully if ML model not available.
     """
     try:
-        from app.ml.predict import QuantilePredictor, QuantilePrediction  # noqa: PLC0415
+        from app.ml.predict import QuantilePredictor  # noqa: PLC0415
         predictor = QuantilePredictor()
         ml_available = predictor.is_ready
     except Exception:
