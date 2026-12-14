@@ -15,6 +15,7 @@ Season averages are representative of North/West India plains:
 from __future__ import annotations
 
 import logging
+import math
 import os
 from typing import Any
 
@@ -33,6 +34,45 @@ SEASON_TEMPS: dict[str, float] = {
     "spring": 26.0,
 }
 DEFAULT_TEMPERATURE_C = 30.0
+
+
+# ── Pure wind & bearing helpers ──────────────────────────────────────────────
+
+def route_bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Initial forward compass bearing (0..360 deg, 0=North, 90=East) from start to end."""
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    dlon = math.radians(lon2 - lon1)
+    y = math.sin(dlon) * math.cos(phi2)
+    x = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(dlon)
+    if abs(x) < 1e-12 and abs(y) < 1e-12:
+        return 0.0
+    bearing = math.degrees(math.atan2(y, x))
+    return (bearing + 360.0) % 360.0
+
+
+def compute_headwind_mps(
+    wind_speed_mps: float | None,
+    wind_from_deg: float | None,
+    route_bearing: float,
+) -> float:
+    """
+    Project ambient wind vector onto vehicle heading to yield headwind component (m/s).
+
+    OpenWeatherMap wind.deg follows the meteorological convention (direction wind is
+    blowing FROM, clockwise from North: 0=North, 90=East, 180=South, 270=West).
+    When wind blows FROM the direction the vehicle is heading TO (wind_from_deg ==
+    route_bearing), cos(0) = +1 gives full headwind (+wind_speed_mps).
+    Returns 0.0 when wind speed is absent/zero. If wind_from_deg is None while speed
+    is given, treats wind_speed_mps as a direct headwind (+speed) if positive or 0.0.
+    """
+    if wind_speed_mps is None or float(wind_speed_mps) <= 0.0:
+        return 0.0
+    spd = float(wind_speed_mps)
+    if wind_from_deg is None:
+        return round(spd, 3)
+    diff_rad = math.radians(float(wind_from_deg) - float(route_bearing))
+    return round(spd * math.cos(diff_rad), 3)
 
 
 # ── Thin HTTP wrapper ─────────────────────────────────────────────────────────
@@ -74,11 +114,19 @@ async def fetch_temperature(
                 "weather", lambda: _weather_get(OPENWEATHER_URL, params)
             )
             temp = float(data["main"]["temp"])
-            logger.info("OpenWeatherMap: %.1f °C at (%.3f, %.3f)", temp, lat, lon)
+            wind = data.get("wind") or {}
+            wind_speed = round(float(wind["speed"]), 2) if wind.get("speed") is not None else 0.0
+            wind_deg = round(float(wind["deg"]), 1) if wind.get("deg") is not None else None
+            logger.info(
+                "OpenWeatherMap: %.1f °C, wind %.1f m/s @ %s° at (%.3f, %.3f)",
+                temp, wind_speed, wind_deg, lat, lon,
+            )
             from app.services.service_status import record_service_status
             record_service_status("weather", "ok", f"OpenWeatherMap reading {round(temp, 1)} C")
             return {
                 "temperature_c": round(temp, 1),
+                "wind_speed_mps": wind_speed,
+                "wind_direction_deg": wind_deg,
                 "api_used": True,
                 "fallback": False,
                 "fallback_reason": None,
@@ -101,6 +149,8 @@ async def fetch_temperature(
     temp = SEASON_TEMPS.get(season, DEFAULT_TEMPERATURE_C)
     return {
         "temperature_c": temp,
+        "wind_speed_mps": 0.0,
+        "wind_direction_deg": None,
         "api_used": False,
         "fallback": True,
         "fallback_reason": reason,

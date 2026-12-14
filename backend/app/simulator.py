@@ -95,9 +95,10 @@ class EVSpecs:
 
 @dataclass
 class SegmentData:
-    """One road segment from OSRM geometry interpolation (Phase 2)."""
+    """One road segment from OSRM geometry interpolation (Phase 2/6.3)."""
     gradient: float   # dimensionless (positive = uphill): Δelev / distance
     length_m: float   # metres
+    speed_kmh: float | None = None  # optional per-segment speed from road class / OSRM annotation
 
 
 @dataclass
@@ -212,8 +213,6 @@ def simulate_energy(
 
     speed_factor = STYLE_SPEED_FACTOR[driving_style]
     accel_factor = STYLE_ACCEL_FACTOR[driving_style]
-    v_kmh = avg_speed_kmh * speed_factor
-    v_mps = max(v_kmh / 3.6, 0.5)   # guard against zero
 
     total_mass_kg = ev.kerb_weight_kg + num_passengers * 75.0 + luggage_kg
     rho = air_density_kg_m3(temperature_c, altitude_m)
@@ -227,17 +226,29 @@ def simulate_energy(
     J_roll = 0.0
     J_grade = 0.0   # positive uphill, negative downhill-with-drive
     J_regen = 0.0   # always ≤ 0
+    J_inertia = 0.0
     J_aux = 0.0
     J_hvac = 0.0
+    total_distance_m = 0.0
 
     for seg in segments:
         L = seg.length_m
         if L <= 0.0:
             continue
-        theta = math.atan(seg.gradient)   # convert grade to angle
-        t_s = L / v_mps                   # time to traverse segment (s)
+        total_distance_m += L
 
-        F_aero = 0.5 * rho * CdA * (v_mps + cfg.v_wind_mps) ** 2
+        base_seg_kmh = (
+            float(seg.speed_kmh)
+            if seg.speed_kmh is not None and seg.speed_kmh > 0.0
+            else avg_speed_kmh
+        )
+        seg_v_kmh = base_seg_kmh * speed_factor
+        seg_v_mps = max(seg_v_kmh / 3.6, 0.5)   # guard against zero
+
+        theta = math.atan(seg.gradient)   # convert grade to angle
+        t_s = L / seg_v_mps               # time to traverse segment (s)
+
+        F_aero = 0.5 * rho * CdA * (seg_v_mps + cfg.v_wind_mps) ** 2
         F_roll = cfg.crr * total_mass_kg * G * math.cos(theta)
         F_grade = total_mass_kg * G * math.sin(theta)
         F_total = F_aero + F_roll + F_grade
@@ -255,22 +266,17 @@ def simulate_energy(
         J_aux  += p_aux_kw  * 1_000.0 * t_s   # kW→W, then ×s = J
         J_hvac += p_hvac_kw * 1_000.0 * t_s
 
-    # ── Stop-and-go inertia correction ────────────────────────────────────────
-    # Kinetic energy budget for traffic stops.
-    # Assumption: documented in ASSUMPTIONS.md
-    total_distance_m = sum(s.length_m for s in segments)
+        # Per-segment stop-and-go inertia correction based on local road-class speed
+        seg_km = L / 1000.0
+        spk = _stops_per_km(seg_v_kmh, cfg)
+        ke_per_stop_J = (
+            0.5 * total_mass_kg * seg_v_mps ** 2 * cfg.inertia_factor * accel_factor
+        )
+        seg_ke_J = spk * seg_km * ke_per_stop_J
+        J_regen -= seg_ke_J * cfg.eta_regen
+        J_inertia += seg_ke_J * (1.0 - cfg.eta_regen) / cfg.eta_drive
+
     distance_km = max(total_distance_m / 1000.0, 1e-6)
-
-    spk = _stops_per_km(v_kmh, cfg)
-    ke_per_stop_J = (
-        0.5 * total_mass_kg * v_mps ** 2 * cfg.inertia_factor * accel_factor
-    )
-    n_stops = spk * distance_km
-    total_ke_J = n_stops * ke_per_stop_J
-
-    # Portion recovered by regen, portion lost as heat/brake friction
-    J_regen -= total_ke_J * cfg.eta_regen           # additional regen credit (negative)
-    J_inertia = total_ke_J * (1.0 - cfg.eta_regen) / cfg.eta_drive  # net loss
 
     # ── Convert to Wh/km ─────────────────────────────────────────────────────
     def to_wh_km(joules: float) -> float:

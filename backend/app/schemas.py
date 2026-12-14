@@ -36,6 +36,8 @@ class PredictRequest(BaseModel):
     reserve_pct: float = Field(10.0, ge=5.0, le=20.0)
     round_trip: bool = False
     luggage_kg: float = Field(0.0, ge=0.0, le=300.0)
+    wind_speed_mps: Optional[float] = Field(None, ge=0.0, le=50.0)
+    wind_direction_deg: Optional[float] = Field(None, ge=0.0, le=360.0)
 
     @model_validator(mode="after")
     def require_distance_or_route(self) -> "PredictRequest":
@@ -61,6 +63,8 @@ class RecommendRequest(BaseModel):
     reserve_pct: float = Field(10.0, ge=5.0, le=20.0)
     round_trip: bool = False
     luggage_kg: float = Field(0.0, ge=0.0, le=300.0)
+    wind_speed_mps: Optional[float] = Field(None, ge=0.0, le=50.0)
+    wind_direction_deg: Optional[float] = Field(None, ge=0.0, le=360.0)
 
 
 # ── Output schemas ────────────────────────────────────────────────────────────
@@ -158,6 +162,9 @@ class RecommendResponse(BaseModel):
     trip_distance_km: float
     route_distance_km: float          # road distance (from OSRM)
     temperature_c: float
+    wind_speed_mps: Optional[float] = None
+    wind_direction_deg: Optional[float] = None
+    headwind_mps: float = 0.0
     elevation_gain_m: float
     elevation_loss_m: float
     required_km: float

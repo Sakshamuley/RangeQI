@@ -25,6 +25,7 @@ Key constants (honest assumptions):
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import logging
 import math
@@ -47,7 +48,9 @@ from app.schemas import (
     RecommendRequest,
     RecommendResponse,
 )
+from app.services.osrm_service import summarize_speed_profile
 from app.services.route_service import get_full_route
+from app.services.weather_service import compute_headwind_mps
 from app.simulator import EVSpecs, SegmentData, simulate_energy, range_km as phys_range_km
 from app.ml.predict import QuantilePredictor
 from app.ml.train import FEATURE_COLS
@@ -109,16 +112,64 @@ def get_scan_provenance_snapshot() -> tuple[str, dict[str, float]]:
     return model_version, calib_snapshot
 
 
-def _segments_from_route(gradient_segments: list) -> list[SegmentData]:
-    """Convert route_service gradient_segments to simulator SegmentData list."""
+def _segments_from_route(
+    gradient_segments: list,
+    segment_speeds_kmh: list[float] | None = None,
+) -> list[SegmentData]:
+    """Convert route_service gradient_segments + optional segment speeds to SegmentData list."""
     result = []
-    for item in gradient_segments:
+    for idx, item in enumerate(gradient_segments):
         if isinstance(item, (list, tuple)):
             g, l = float(item[0]), float(item[1])
         else:
             g, l = float(item["gradient"]), float(item["length_m"])
-        result.append(SegmentData(gradient=g, length_m=l))
+        spd = (
+            float(segment_speeds_kmh[idx])
+            if segment_speeds_kmh and idx < len(segment_speeds_kmh) and segment_speeds_kmh[idx] is not None
+            else None
+        )
+        result.append(SegmentData(gradient=g, length_m=l, speed_kmh=spd))
     return result
+
+
+def _resolve_wind(route_info: dict, req: Any) -> tuple[Optional[float], Optional[float], float]:
+    """
+    Resolve effective (wind_speed_mps, wind_direction_deg, headwind_mps),
+    honouring optional user request wind inputs over weather API values.
+    """
+    req_spd = getattr(req, "wind_speed_mps", None)
+    req_dir = getattr(req, "wind_direction_deg", None)
+    bearing = float(route_info.get("route_bearing_deg") or 0.0)
+    if req_spd is not None:
+        w_spd = float(req_spd)
+        w_dir = float(req_dir) if req_dir is not None else route_info.get("wind_direction_deg")
+        return round(w_spd, 2), w_dir, compute_headwind_mps(w_spd, w_dir, bearing)
+
+    w_spd_raw = route_info.get("wind_speed_mps")
+    w_spd_val = float(w_spd_raw) if w_spd_raw is not None else None
+    w_dir = route_info.get("wind_direction_deg")
+    if route_info.get("headwind_mps") is not None:
+        headwind = float(route_info["headwind_mps"])
+    else:
+        headwind = compute_headwind_mps(w_spd_val, w_dir, bearing)
+    return w_spd_val, w_dir, headwind
+
+
+def _route_speed_features(route_info: dict, avg_speed_kmh: float) -> dict[str, float]:
+    """Extract road-class fractions and speed dispersion with safe fallbacks for old mocks."""
+    if (
+        "urban_fraction" in route_info
+        and "mixed_fraction" in route_info
+        and "highway_fraction" in route_info
+        and "speed_std_kmh" in route_info
+    ):
+        return {
+            "urban_fraction": float(route_info["urban_fraction"]),
+            "mixed_fraction": float(route_info["mixed_fraction"]),
+            "highway_fraction": float(route_info["highway_fraction"]),
+            "speed_std_kmh": float(route_info["speed_std_kmh"]),
+        }
+    return summarize_speed_profile(route_info.get("segment_speeds_kmh") or [], default_speed_kmh=avg_speed_kmh)
 
 
 def _carbon(trip_energy_kwh: float, trip_distance_km: float) -> CarbonComparison:
@@ -278,8 +329,10 @@ def _evaluate_ev(
         motor_power_kw=ev_row.motor_power_kw,
     )
 
-    # ── Physics model (calibrated config, OSRM segments) ─────────────────────
+    # ── Physics model (calibrated config + wind + OSRM segment speeds) ──────
     luggage_kg = float(getattr(req, "luggage_kg", 0.0) or 0.0)
+    _, _, headwind_mps = _resolve_wind(route_info, req)
+    eff_cfg = replace(_CALIBRATED_CONFIG, v_wind_mps=headwind_mps)
     phys_result = simulate_energy(
         ev=ev,
         segments=segments,
@@ -290,7 +343,7 @@ def _evaluate_ev(
         ac_on=req.ac_on,
         altitude_m=route_info.get("start_elevation_m", 0.0),
         luggage_kg=luggage_kg,
-        config=_CALIBRATED_CONFIG,
+        config=eff_cfg,
     )
 
     # ── ML quantile predictor (vectorised results passed in) ──────────────────
@@ -303,6 +356,7 @@ def _evaluate_ev(
         mean_grad = ((gain_m + loss_m) / 2.0) / max(distance_km, 1.0)
         gain_per_km = gain_m / max(distance_km, 1.0)
         loss_per_km = loss_m / max(distance_km, 1.0)
+        spd_feats = _route_speed_features(route_info, route_info["avg_speed_kmh"])
         ml_pred = predictor.predict(
             ev=ev,
             distance_km=distance_km,
@@ -310,13 +364,19 @@ def _evaluate_ev(
             elevation_gain_per_km=gain_per_km,
             elevation_loss_per_km=loss_per_km,
             avg_speed_kmh=route_info["avg_speed_kmh"],
-            highway_fraction=min(route_info["avg_speed_kmh"] / 90.0, 1.0),
+            highway_fraction=spd_feats["highway_fraction"],
             temperature_c=route_info["temperature_c"],
             num_passengers=req.num_passengers,
             ac_on=req.ac_on,
             driving_style=req.driving_style,
             elevation_gain_m=gain_m,
             elevation_loss_m=loss_m,
+            urban_fraction=spd_feats["urban_fraction"],
+            mixed_fraction=spd_feats["mixed_fraction"],
+            speed_std_kmh=spd_feats["speed_std_kmh"],
+            headwind_mps=headwind_mps,
+            luggage_kg=luggage_kg,
+            segments=segments,
         )
         for w in ml_pred.warnings:
             if w not in warnings_out:
@@ -398,6 +458,7 @@ def _predict_all_evs_vectorised(
     evs: list[EVModel],
     route_info: dict,
     req: RecommendRequest,
+    segments: list[SegmentData] | None = None,
 ) -> tuple[list[float], list[float], list[float], bool, list[str]]:
     """
     Predict p10/p50/p90 Wh/km for ALL evs in a single vectorised call per model
@@ -441,6 +502,12 @@ def _predict_all_evs_vectorised(
     mean_grad = ((gain_m + loss_m) / 2.0) / max(distance_km, 1.0)
     gain_per_km = gain_m / max(distance_km, 1.0)
     loss_per_km = loss_m / max(distance_km, 1.0)
+    spd_feats = _route_speed_features(route_info, route_info["avg_speed_kmh"])
+    _, _, headwind_mps = _resolve_wind(route_info, req)
+    luggage_kg = float(getattr(req, "luggage_kg", 0.0) or 0.0)
+    segs = segments if segments is not None else _segments_from_route(
+        route_info.get("gradient_segments", []), route_info.get("segment_speeds_kmh")
+    )
 
     t0 = time.monotonic()
     p10s, p50s, p90s, _src, warnings = predictor.predict_batch(
@@ -450,13 +517,19 @@ def _predict_all_evs_vectorised(
         elevation_gain_per_km=gain_per_km,
         elevation_loss_per_km=loss_per_km,
         avg_speed_kmh=route_info["avg_speed_kmh"],
-        highway_fraction=min(route_info["avg_speed_kmh"] / 90.0, 1.0),
+        highway_fraction=spd_feats["highway_fraction"],
         temperature_c=route_info["temperature_c"],
         num_passengers=req.num_passengers,
         ac_on=req.ac_on,
         driving_style=req.driving_style,
         elevation_gain_m=gain_m,
         elevation_loss_m=loss_m,
+        urban_fraction=spd_feats["urban_fraction"],
+        mixed_fraction=spd_feats["mixed_fraction"],
+        speed_std_kmh=spd_feats["speed_std_kmh"],
+        headwind_mps=headwind_mps,
+        luggage_kg=luggage_kg,
+        segments=segs,
     )
     elapsed_ms = (time.monotonic() - t0) * 1000.0
     logger.info(
@@ -599,7 +672,10 @@ def recommend(
     reserve_factor   = 1.0 + req.reserve_pct / 100.0
     required_km      = round(trip_distance_km * reserve_factor, 1)
 
-    segments = _segments_from_route(route_info["gradient_segments"])
+    segments = _segments_from_route(
+        route_info["gradient_segments"], route_info.get("segment_speeds_kmh")
+    )
+    wind_speed_mps, wind_direction_deg, headwind_mps = _resolve_wind(route_info, req)
 
     # ── 2. Filter EV catalogue ────────────────────────────────────────────────
     q = db.query(EVModel)
@@ -630,7 +706,7 @@ def recommend(
 
     # ── 3. Phase 5: Vectorised ML prediction ─────────────────────────────────
     ml_p10s, ml_p50s, ml_p90s, ml_available, ml_warns = _predict_all_evs_vectorised(
-        evs, route_info, req
+        evs, route_info, req, segments=segments
     )
     if not ml_available:
         for w in ml_warns:
@@ -710,6 +786,9 @@ def recommend(
         trip_distance_km=round(trip_distance_km, 2),
         route_distance_km=round(distance_km, 2),
         temperature_c=round(route_info["temperature_c"], 1),
+        wind_speed_mps=wind_speed_mps,
+        wind_direction_deg=wind_direction_deg,
+        headwind_mps=headwind_mps,
         elevation_gain_m=round(route_info["elevation_gain_m"], 1),
         elevation_loss_m=round(route_info["elevation_loss_m"], 1),
         required_km=required_km,

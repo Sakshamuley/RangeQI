@@ -356,7 +356,9 @@ def _predict_sync(
     distance_km = route_info["distance_km"]
     trip_distance_km = distance_km * (2 if req.round_trip else 1)
     required_km = round(trip_distance_km * (1.0 + req.reserve_pct / 100.0), 1)
-    segments = _segments_from_route(route_info["gradient_segments"])
+    segments = _segments_from_route(
+        route_info["gradient_segments"], route_info.get("segment_speeds_kmh")
+    )
 
     evs = db.query(EVModel).filter(EVModel.id.in_(req.ev_model_ids)).all()
     if not evs:
@@ -368,10 +370,12 @@ def _predict_sync(
         ac_on = req.ac_on
         round_trip = req.round_trip
         luggage_kg = req.luggage_kg
+        wind_speed_mps = req.wind_speed_mps
+        wind_direction_deg = req.wind_direction_deg
 
     fake_req = _FakeReq()
     ml_p10s, ml_p50s, ml_p90s, ml_available, ml_vec_warns = _predict_all_evs_vectorised(
-        evs, route_info, fake_req  # type: ignore[arg-type]
+        evs, route_info, fake_req, segments=segments  # type: ignore[arg-type]
     )
     if not ml_available:
         for w in ml_vec_warns:
