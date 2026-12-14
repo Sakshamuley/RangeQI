@@ -15,14 +15,14 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
 from app.physics_config import PhysicsConfig
-from app.simulator import EVSpecs, simulate_energy_simple
+from app.simulator import EVSpecs, SegmentData, simulate_energy, simulate_energy_simple
 from app.ml.metadata import check_artifact_staleness, load_model_metadata
 from app.ml.train import FEATURE_COLS, MODELS_DIR
 
@@ -157,19 +157,37 @@ class QuantilePredictor:
         num_passengers: int,
         ac_on: bool,
         driving_style: str,
+        headwind_mps: float = 0.0,
+        luggage_kg: float = 0.0,
+        segments: Optional[list[SegmentData]] = None,
     ) -> float:
-        res = simulate_energy_simple(
-            ev=ev,
-            distance_km=distance_km,
-            elevation_gain_m=elevation_gain_m,
-            elevation_loss_m=elevation_loss_m,
-            avg_speed_kmh=avg_speed_kmh,
-            temperature_c=temperature_c,
-            driving_style=driving_style,  # type: ignore[arg-type]
-            num_passengers=num_passengers,
-            ac_on=ac_on,
-            config=_CALIBRATED_CONFIG,
-        )
+        eff_cfg = replace(_CALIBRATED_CONFIG, v_wind_mps=float(headwind_mps))
+        if segments:
+            res = simulate_energy(
+                ev=ev,
+                segments=segments,
+                avg_speed_kmh=avg_speed_kmh,
+                temperature_c=temperature_c,
+                driving_style=driving_style,  # type: ignore[arg-type]
+                num_passengers=num_passengers,
+                ac_on=ac_on,
+                luggage_kg=luggage_kg,
+                config=eff_cfg,
+            )
+        else:
+            res = simulate_energy_simple(
+                ev=ev,
+                distance_km=distance_km,
+                elevation_gain_m=elevation_gain_m,
+                elevation_loss_m=elevation_loss_m,
+                avg_speed_kmh=avg_speed_kmh,
+                temperature_c=temperature_c,
+                driving_style=driving_style,  # type: ignore[arg-type]
+                num_passengers=num_passengers,
+                ac_on=ac_on,
+                luggage_kg=luggage_kg,
+                config=eff_cfg,
+            )
         return max(float(res.total_wh_per_km), 1.0)
 
     def predict_batch(
@@ -188,6 +206,12 @@ class QuantilePredictor:
         elevation_gain_m: float = 0.0,
         elevation_loss_m: float = 0.0,
         apply_conformal: Optional[bool] = None,
+        urban_fraction: Optional[float] = None,
+        mixed_fraction: Optional[float] = None,
+        speed_std_kmh: float = 0.0,
+        headwind_mps: float = 0.0,
+        luggage_kg: float = 0.0,
+        segments: Optional[list[SegmentData]] = None,
     ) -> tuple[list[float], list[float], list[float], str, list[str]]:
         """
         Vectorised batch prediction for N candidate EVs sharing trip features.
@@ -200,6 +224,15 @@ class QuantilePredictor:
         gain_m = elevation_gain_m or elevation_gain_per_km * distance_km
         loss_m = elevation_loss_m or elevation_loss_per_km * distance_km
         style_code = {"calm": 0, "normal": 1, "aggressive": 2}.get(driving_style, 1)
+
+        if urban_fraction is None:
+            urban_frac = 1.0 if avg_speed_kmh < 50.0 else max(0.0, 1.0 - float(highway_fraction))
+        else:
+            urban_frac = float(urban_fraction)
+        if mixed_fraction is None:
+            mixed_frac = max(0.0, 1.0 - float(highway_fraction) - urban_frac)
+        else:
+            mixed_frac = float(mixed_fraction)
 
         if self.is_ready:
             mode = self.ml_target
@@ -219,7 +252,11 @@ class QuantilePredictor:
                     elevation_loss_per_km,
                     avg_speed_kmh,
                     highway_fraction,
+                    urban_frac,
+                    mixed_frac,
+                    float(speed_std_kmh),
                     temperature_c,
+                    float(headwind_mps),
                     num_passengers,
                     int(ac_on),
                     style_code,
@@ -228,6 +265,7 @@ class QuantilePredictor:
                     e0 = self._nominal_e0(
                         ev, distance_km, gain_m, loss_m, avg_speed_kmh,
                         temperature_c, num_passengers, ac_on, driving_style,
+                        headwind_mps=headwind_mps, luggage_kg=luggage_kg, segments=segments,
                     )
                     e0_list.append(e0)
                     row.append(e0)
@@ -278,6 +316,7 @@ class QuantilePredictor:
             p50 = self._nominal_e0(
                 ev, distance_km, gain_m, loss_m, avg_speed_kmh,
                 temperature_c, num_passengers, ac_on, driving_style,
+                headwind_mps=headwind_mps, luggage_kg=luggage_kg, segments=segments,
             )
             p10s.append(round(p50 * 0.85, 2))
             p50s.append(round(p50, 2))
@@ -300,6 +339,12 @@ class QuantilePredictor:
         elevation_gain_m: float = 0.0,
         elevation_loss_m: float = 0.0,
         apply_conformal: Optional[bool] = None,
+        urban_fraction: Optional[float] = None,
+        mixed_fraction: Optional[float] = None,
+        speed_std_kmh: float = 0.0,
+        headwind_mps: float = 0.0,
+        luggage_kg: float = 0.0,
+        segments: Optional[list[SegmentData]] = None,
     ) -> QuantilePrediction:
         """
         Predict p10/p50/p90 Wh/km.  Falls back to physics model if ML is unavailable.
@@ -319,6 +364,12 @@ class QuantilePredictor:
             elevation_gain_m=elevation_gain_m,
             elevation_loss_m=elevation_loss_m,
             apply_conformal=apply_conformal,
+            urban_fraction=urban_fraction,
+            mixed_fraction=mixed_fraction,
+            speed_std_kmh=speed_std_kmh,
+            headwind_mps=headwind_mps,
+            luggage_kg=luggage_kg,
+            segments=segments,
         )
         return QuantilePrediction(
             p10_wh_per_km=p10s[0],

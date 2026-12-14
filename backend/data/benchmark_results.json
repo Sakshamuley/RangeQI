@@ -1,9 +1,9 @@
 {
   "ml_target": "ratio",
   "model_metadata": {
-    "version": "ratio-20261210T121143Z-1a56b3fc",
-    "created_at": "2026-12-10T12:11:43.226515+00:00",
-    "git_commit": "c847621",
+    "version": "ratio-20261214T045230Z-1a56b3fc",
+    "created_at": "2026-12-14T04:52:30.130325+00:00",
+    "git_commit": "df6ff3d",
     "ev_specs_hash": "1a56b3fc6668cee9cf0d47e7a0245cfb2525d10863b416aae50c10ff594a8d5a",
     "calibrated_params_hash": "fa61a64d770f9b580dd6fc82518318d37d0abe48d71cec63f071d074de08cfbf",
     "training_row_count": 4800,
@@ -42,7 +42,11 @@
     "elevation_loss_per_km",
     "avg_speed_kmh",
     "highway_fraction",
+    "urban_fraction",
+    "mixed_fraction",
+    "speed_std_kmh",
     "temperature_c",
+    "headwind_mps",
     "num_passengers",
     "ac_on",
     "driving_style_code",
@@ -53,41 +57,41 @@
     "p10": {
       "alpha": 0.1,
       "target": "p10_ratio",
-      "cv_mae_wh_per_km": 5.459,
+      "cv_mae_wh_per_km": 5.2361,
       "cv_mae_folds": [
-        5.4082,
-        5.0258,
-        5.6941,
-        5.7079
+        5.2055,
+        4.8551,
+        5.388,
+        5.496
       ],
-      "pinball_loss_target": 0.005455,
-      "pinball_loss": 0.86937
+      "pinball_loss_target": 0.005325,
+      "pinball_loss": 0.82613
     },
     "p50": {
       "alpha": 0.5,
       "target": "p50_ratio",
-      "cv_mae_wh_per_km": 2.8313,
+      "cv_mae_wh_per_km": 2.6804,
       "cv_mae_folds": [
-        2.6315,
-        2.6544,
-        3.0058,
-        3.0332
+        2.5215,
+        2.5149,
+        2.9141,
+        2.7709
       ],
-      "pinball_loss_target": 0.008982,
-      "pinball_loss": 1.40795
+      "pinball_loss_target": 0.008656,
+      "pinball_loss": 1.33407
     },
     "p90": {
       "alpha": 0.9,
       "target": "p90_ratio",
-      "cv_mae_wh_per_km": 6.2359,
+      "cv_mae_wh_per_km": 5.7608,
       "cv_mae_folds": [
-        5.9612,
-        6.2899,
-        6.4346,
-        6.2577
+        5.5986,
+        5.4875,
+        5.8811,
+        6.0758
       ],
-      "pinball_loss_target": 0.006676,
-      "pinball_loss": 0.98441
+      "pinball_loss_target": 0.006343,
+      "pinball_loss": 0.94581
     }
   },
   "p50_metrics_simulated": {
@@ -95,9 +99,9 @@
     "scope": "GroupKFold OOF on development EVs",
     "n_rows": 3900,
     "n_evs": 13,
-    "mae": 2.8159,
-    "rmse": 3.6202,
-    "r2": 0.9944
+    "mae": 2.6681,
+    "rmse": 3.4127,
+    "r2": 0.9937
   },
   "conformal": {
     "label": "simulated",
@@ -110,10 +114,10 @@
     "target_col_used": "mc_sample_ratio",
     "alpha_symmetric": 0.2,
     "alpha_one_sided": 0.1,
-    "q_symmetric_widen": -0.02517,
-    "q_one_sided_lower": -0.02847,
-    "q_one_sided_upper": -0.02163,
-    "pre_conformal_coverage_cal": 0.8711,
+    "q_symmetric_widen": -0.02281,
+    "q_one_sided_lower": -0.02837,
+    "q_one_sided_upper": -0.02172,
+    "pre_conformal_coverage_cal": 0.8622,
     "note": "Symmetric threshold widens [p10, p90] to achieve finite-sample 80% coverage (alpha=0.2). One-sided upper threshold widens p90 Wh/km (90% conservative range bound, alpha=0.1)."
   },
   "band_coverage_simulated": {
@@ -125,18 +129,25 @@
     ],
     "n_rows": 900,
     "target_evaluated": "mc_sample_wh_per_km",
-    "median_mae_wh_per_km": 2.988,
-    "median_rmse_wh_per_km": 3.8472,
-    "median_r2": 0.9932,
-    "pre_conformal_coverage": 0.8811,
-    "pre_conformal_mean_width_wh_per_km": 54.872,
-    "post_conformal_coverage": 0.8089,
-    "post_conformal_mean_width_wh_per_km": 46.214,
-    "post_conformal_one_sided_conservative_coverage": 0.9122
+    "median_mae_wh_per_km": 2.7906,
+    "median_rmse_wh_per_km": 3.5498,
+    "median_r2": 0.9924,
+    "pre_conformal_coverage": 0.8644,
+    "pre_conformal_mean_width_wh_per_km": 52.59,
+    "post_conformal_coverage": 0.7989,
+    "post_conformal_mean_width_wh_per_km": 44.902,
+    "post_conformal_one_sided_conservative_coverage": 0.9067
   },
   "selected_method": "monte_carlo_band",
   "selected_ml_emulator_target": "ratio",
-  "selection_rationale": "Monte Carlo band wins on simplicity and accuracy on road tests (MAE=11.85 Wh/km, coverage=87.5% vs ml_energy MAE=12.091 Wh/km / cov=87.5%, ml_ratio MAE=11.927 Wh/km / cov=87.5%). The ML layer acts purely as a fast runtime emulator of Monte Carlo; direct Monte Carlo sets the gold-standard band.",
+  "selection_rationale": "Monte Carlo band wins on simplicity and accuracy on road tests (MAE=11.85 Wh/km, coverage=87.5% vs ml_energy MAE=12.447 Wh/km / cov=93.8%, ml_ratio MAE=12.091 Wh/km / cov=87.5%). The ML layer acts purely as a fast runtime emulator of Monte Carlo; direct Monte Carlo sets the gold-standard band.",
+  "runtime_speed_benchmark": {
+    "n_evs": 16,
+    "n_mc_draws_per_ev": 1000,
+    "ml_batch_ms": 34.47,
+    "direct_monte_carlo_ms": 1253.71,
+    "speedup_factor": 36.4
+  },
   "simulated_comparison": {
     "label": "simulated",
     "energy": {
@@ -145,49 +156,49 @@
         "scope": "GroupKFold OOF on development EVs",
         "n_rows": 3900,
         "n_evs": 13,
-        "mae": 9.408,
-        "rmse": 12.2152,
-        "r2": 0.9361
+        "mae": 11.1814,
+        "rmse": 14.4256,
+        "r2": 0.8878
       },
       "quantile_models": {
         "p10": {
           "alpha": 0.1,
           "target": "p10_wh_per_km",
-          "cv_mae_wh_per_km": 12.7046,
+          "cv_mae_wh_per_km": 14.4849,
           "cv_mae_folds": [
-            13.2486,
-            9.1644,
-            12.8726,
-            15.5327
+            14.8575,
+            10.8911,
+            14.2468,
+            17.9443
           ],
-          "pinball_loss_target": 2.644774,
-          "pinball_loss": 2.64477
+          "pinball_loss_target": 2.911979,
+          "pinball_loss": 2.91198
         },
         "p50": {
           "alpha": 0.5,
           "target": "p50_wh_per_km",
-          "cv_mae_wh_per_km": 9.4563,
+          "cv_mae_wh_per_km": 11.2701,
           "cv_mae_folds": [
-            8.8285,
-            9.3495,
-            8.1991,
-            11.4481
+            10.1167,
+            11.4374,
+            10.1944,
+            13.3319
           ],
-          "pinball_loss_target": 4.704015,
-          "pinball_loss": 4.70401
+          "pinball_loss_target": 5.590692,
+          "pinball_loss": 5.59069
         },
         "p90": {
           "alpha": 0.9,
           "target": "p90_wh_per_km",
-          "cv_mae_wh_per_km": 14.5825,
+          "cv_mae_wh_per_km": 16.8697,
           "cv_mae_folds": [
-            11.4168,
-            18.3304,
-            14.2916,
-            14.2912
+            14.1848,
+            20.297,
+            17.3336,
+            15.6633
           ],
-          "pinball_loss_target": 2.663773,
-          "pinball_loss": 2.66377
+          "pinball_loss_target": 3.253236,
+          "pinball_loss": 3.25324
         }
       },
       "band_coverage_simulated": {
@@ -199,14 +210,14 @@
         ],
         "n_rows": 900,
         "target_evaluated": "mc_sample_wh_per_km",
-        "median_mae_wh_per_km": 10.2375,
-        "median_rmse_wh_per_km": 13.0567,
-        "median_r2": 0.9219,
-        "pre_conformal_coverage": 0.87,
-        "pre_conformal_mean_width_wh_per_km": 67.128,
-        "post_conformal_coverage": 0.8422,
-        "post_conformal_mean_width_wh_per_km": 63.949,
-        "post_conformal_one_sided_conservative_coverage": 0.9344
+        "median_mae_wh_per_km": 11.1831,
+        "median_rmse_wh_per_km": 14.2646,
+        "median_r2": 0.8767,
+        "pre_conformal_coverage": 0.8611,
+        "pre_conformal_mean_width_wh_per_km": 70.693,
+        "post_conformal_coverage": 0.8567,
+        "post_conformal_mean_width_wh_per_km": 69.789,
+        "post_conformal_one_sided_conservative_coverage": 0.9211
       },
       "conformal": {
         "label": "simulated",
@@ -219,62 +230,62 @@
         "target_col_used": "mc_sample_wh_per_km",
         "alpha_symmetric": 0.2,
         "alpha_one_sided": 0.1,
-        "q_symmetric_widen": -1.58967,
-        "q_one_sided_lower": 1.24602,
-        "q_one_sided_upper": -7.8449,
-        "pre_conformal_coverage_cal": 0.8256,
+        "q_symmetric_widen": -0.45182,
+        "q_one_sided_lower": 2.71337,
+        "q_one_sided_upper": -6.85198,
+        "pre_conformal_coverage_cal": 0.8089,
         "note": "Symmetric threshold widens [p10, p90] to achieve finite-sample 80% coverage (alpha=0.2). One-sided upper threshold widens p90 Wh/km (90% conservative range bound, alpha=0.1)."
       }
     },
-    "ratio": {
+    "energy_monotonic": {
       "p50_metrics_simulated": {
         "label": "simulated",
         "scope": "GroupKFold OOF on development EVs",
         "n_rows": 3900,
         "n_evs": 13,
-        "mae": 2.8159,
-        "rmse": 3.6202,
-        "r2": 0.9944
+        "mae": 10.9556,
+        "rmse": 14.2087,
+        "r2": 0.8911
       },
       "quantile_models": {
         "p10": {
           "alpha": 0.1,
-          "target": "p10_ratio",
-          "cv_mae_wh_per_km": 5.459,
+          "target": "p10_wh_per_km",
+          "cv_mae_wh_per_km": 14.5512,
           "cv_mae_folds": [
-            5.4082,
-            5.0258,
-            5.6941,
-            5.7079
+            14.9949,
+            11.0173,
+            14.1055,
+            18.0872
           ],
-          "pinball_loss_target": 0.005455,
-          "pinball_loss": 0.86937
+          "pinball_loss_target": 2.886521,
+          "pinball_loss": 2.88652
         },
         "p50": {
           "alpha": 0.5,
-          "target": "p50_ratio",
-          "cv_mae_wh_per_km": 2.8313,
+          "target": "p50_wh_per_km",
+          "cv_mae_wh_per_km": 11.0573,
           "cv_mae_folds": [
-            2.6315,
-            2.6544,
-            3.0058,
-            3.0332
+            9.7346,
+            11.4517,
+            10.1828,
+            12.8603
           ],
-          "pinball_loss_target": 0.008982,
-          "pinball_loss": 1.40795
+          "pinball_loss_target": 5.4778,
+          "pinball_loss": 5.4778
         },
         "p90": {
           "alpha": 0.9,
-          "target": "p90_ratio",
-          "cv_mae_wh_per_km": 6.2359,
+          "target": "p90_wh_per_km",
+          "cv_mae_wh_per_km": 16.7783,
           "cv_mae_folds": [
-            5.9612,
-            6.2899,
-            6.4346,
-            6.2577
+            13.8327,
+            20.5064,
+            17.5526,
+            15.2215
           ],
-          "pinball_loss_target": 0.006676,
-          "pinball_loss": 0.98441
+          "pinball_loss_target": 3.318408,
+          "pinball_loss": 3.31841
         }
       },
       "band_coverage_simulated": {
@@ -286,14 +297,91 @@
         ],
         "n_rows": 900,
         "target_evaluated": "mc_sample_wh_per_km",
-        "median_mae_wh_per_km": 2.988,
-        "median_rmse_wh_per_km": 3.8472,
-        "median_r2": 0.9932,
-        "pre_conformal_coverage": 0.8811,
-        "pre_conformal_mean_width_wh_per_km": 54.872,
-        "post_conformal_coverage": 0.8089,
-        "post_conformal_mean_width_wh_per_km": 46.214,
-        "post_conformal_one_sided_conservative_coverage": 0.9122
+        "median_mae_wh_per_km": 11.449,
+        "median_rmse_wh_per_km": 14.6987,
+        "median_r2": 0.8691,
+        "pre_conformal_coverage": 0.8667,
+        "pre_conformal_mean_width_wh_per_km": 71.367,
+        "post_conformal_coverage": 0.8578,
+        "post_conformal_mean_width_wh_per_km": 69.586,
+        "post_conformal_one_sided_conservative_coverage": 0.9278
+      },
+      "monotonic_constraints": [
+        "drag_coefficient",
+        "elevation_gain_per_km",
+        "frontal_area_m2",
+        "headwind_mps",
+        "kerb_weight_kg"
+      ]
+    },
+    "ratio": {
+      "p50_metrics_simulated": {
+        "label": "simulated",
+        "scope": "GroupKFold OOF on development EVs",
+        "n_rows": 3900,
+        "n_evs": 13,
+        "mae": 2.6681,
+        "rmse": 3.4127,
+        "r2": 0.9937
+      },
+      "quantile_models": {
+        "p10": {
+          "alpha": 0.1,
+          "target": "p10_ratio",
+          "cv_mae_wh_per_km": 5.2361,
+          "cv_mae_folds": [
+            5.2055,
+            4.8551,
+            5.388,
+            5.496
+          ],
+          "pinball_loss_target": 0.005325,
+          "pinball_loss": 0.82613
+        },
+        "p50": {
+          "alpha": 0.5,
+          "target": "p50_ratio",
+          "cv_mae_wh_per_km": 2.6804,
+          "cv_mae_folds": [
+            2.5215,
+            2.5149,
+            2.9141,
+            2.7709
+          ],
+          "pinball_loss_target": 0.008656,
+          "pinball_loss": 1.33407
+        },
+        "p90": {
+          "alpha": 0.9,
+          "target": "p90_ratio",
+          "cv_mae_wh_per_km": 5.7608,
+          "cv_mae_folds": [
+            5.5986,
+            5.4875,
+            5.8811,
+            6.0758
+          ],
+          "pinball_loss_target": 0.006343,
+          "pinball_loss": 0.94581
+        }
+      },
+      "band_coverage_simulated": {
+        "label": "simulated",
+        "held_out_evs": [
+          "Mahindra BE 6",
+          "Tata Nexon EV 40.5 kWh",
+          "VinFast VF7 AWD"
+        ],
+        "n_rows": 900,
+        "target_evaluated": "mc_sample_wh_per_km",
+        "median_mae_wh_per_km": 2.7906,
+        "median_rmse_wh_per_km": 3.5498,
+        "median_r2": 0.9924,
+        "pre_conformal_coverage": 0.8644,
+        "pre_conformal_mean_width_wh_per_km": 52.59,
+        "post_conformal_coverage": 0.7989,
+        "post_conformal_mean_width_wh_per_km": 44.902,
+        "post_conformal_one_sided_conservative_coverage": 0.9067
       },
       "conformal": {
         "label": "simulated",
@@ -306,10 +394,10 @@
         "target_col_used": "mc_sample_ratio",
         "alpha_symmetric": 0.2,
         "alpha_one_sided": 0.1,
-        "q_symmetric_widen": -0.02517,
-        "q_one_sided_lower": -0.02847,
-        "q_one_sided_upper": -0.02163,
-        "pre_conformal_coverage_cal": 0.8711,
+        "q_symmetric_widen": -0.02281,
+        "q_one_sided_lower": -0.02837,
+        "q_one_sided_upper": -0.02172,
+        "pre_conformal_coverage_cal": 0.8622,
         "note": "Symmetric threshold widens [p10, p90] to achieve finite-sample 80% coverage (alpha=0.2). One-sided upper threshold widens p90 Wh/km (90% conservative range bound, alpha=0.1)."
       }
     }
@@ -343,47 +431,61 @@
     "ml_energy": {
       "label": "road test",
       "n": 16,
-      "mae_wh_per_km": 12.091,
-      "mape_pct": 9.52,
-      "rmse_wh_per_km": 16.027,
-      "spearman_rho": 0.7176,
-      "spearman_p_value": 0.001748,
-      "n_inside_band": 14,
-      "coverage": 0.875,
-      "wilson_ci_95_lower": 0.6398,
-      "wilson_ci_95_upper": 0.965,
-      "mean_band_width_wh_per_km": 59.165
+      "mae_wh_per_km": 12.447,
+      "mape_pct": 9.895,
+      "rmse_wh_per_km": 16.879,
+      "spearman_rho": 0.7324,
+      "spearman_p_value": 0.001255,
+      "n_inside_band": 15,
+      "coverage": 0.9375,
+      "wilson_ci_95_lower": 0.7167,
+      "wilson_ci_95_upper": 0.9889,
+      "mean_band_width_wh_per_km": 64.307
     },
     "ml_ratio": {
       "label": "road test",
       "n": 16,
-      "mae_wh_per_km": 11.927,
-      "mape_pct": 9.01,
-      "rmse_wh_per_km": 14.862,
+      "mae_wh_per_km": 12.091,
+      "mape_pct": 9.094,
+      "rmse_wh_per_km": 14.905,
       "spearman_rho": 0.7412,
       "spearman_p_value": 0.001018,
       "n_inside_band": 14,
       "coverage": 0.875,
       "wilson_ci_95_lower": 0.6398,
       "wilson_ci_95_upper": 0.965,
-      "mean_band_width_wh_per_km": 53.122
+      "mean_band_width_wh_per_km": 49.276
     },
     "ml_conformal": {
       "label": "road test",
       "n": 16,
-      "mae_wh_per_km": 11.927,
-      "mape_pct": 9.01,
-      "rmse_wh_per_km": 14.862,
+      "mae_wh_per_km": 12.091,
+      "mape_pct": 9.094,
+      "rmse_wh_per_km": 14.905,
       "spearman_rho": 0.7412,
       "spearman_p_value": 0.001018,
-      "n_inside_band": 14,
-      "coverage": 0.875,
-      "wilson_ci_95_lower": 0.6398,
-      "wilson_ci_95_upper": 0.965,
-      "mean_band_width_wh_per_km": 45.727,
+      "n_inside_band": 13,
+      "coverage": 0.8125,
+      "wilson_ci_95_lower": 0.5699,
+      "wilson_ci_95_upper": 0.9341,
+      "mean_band_width_wh_per_km": 42.576,
       "one_sided_conservative_coverage": 1.0,
       "base_target": "ratio"
+    },
+    "ml_energy_monotonic": {
+      "label": "road test",
+      "n": 16,
+      "mae_wh_per_km": 12.298,
+      "mape_pct": 9.71,
+      "rmse_wh_per_km": 16.172,
+      "spearman_rho": 0.7167,
+      "spearman_p_value": 0.001784,
+      "n_inside_band": 15,
+      "coverage": 0.9375,
+      "wilson_ci_95_lower": 0.7167,
+      "wilson_ci_95_upper": 0.9889,
+      "mean_band_width_wh_per_km": 65.789
     }
   },
-  "note": "Simulated metrics are labelled 'simulated' (GroupKFold + held-out EVs). Road-test metrics are labelled 'road test' (16 Autocar India cases). Monte Carlo band wins on simplicity and accuracy on road tests (MAE=11.85 Wh/km, coverage=87.5% vs ml_energy MAE=12.091 Wh/km / cov=87.5%, ml_ratio MAE=11.927 Wh/km / cov=87.5%). The ML layer acts purely as a fast runtime emulator of Monte Carlo; direct Monte Carlo sets the gold-standard band."
+  "note": "Simulated metrics are labelled 'simulated' (GroupKFold + held-out EVs). Road-test metrics are labelled 'road test' (16 Autocar India cases). Speed vs accuracy verdict: vectorised ML (ratio) evaluates 16 EVs in 34.47 ms vs 1253.7 ms for 1000-draw Monte Carlo (36.4x faster). Monte Carlo band wins on simplicity and accuracy on road tests (MAE=11.85 Wh/km, coverage=87.5% vs ml_energy MAE=12.447 Wh/km / cov=93.8%, ml_ratio MAE=12.091 Wh/km / cov=87.5%). The ML layer acts purely as a fast runtime emulator of Monte Carlo; direct Monte Carlo sets the gold-standard band."
 }

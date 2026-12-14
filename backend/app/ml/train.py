@@ -66,10 +66,22 @@ FEATURE_COLS = [
     "drag_coefficient", "frontal_area_m2", "motor_power_kw",
     "distance_km", "mean_gradient_mpkm", "elevation_gain_per_km",
     "elevation_loss_per_km", "avg_speed_kmh", "highway_fraction",
-    "temperature_c", "num_passengers", "ac_on", "driving_style_code",
+    "urban_fraction", "mixed_fraction", "speed_std_kmh",
+    "temperature_c", "headwind_mps", "num_passengers", "ac_on",
+    "driving_style_code",
 ]
 
 RATIO_EXTRA_FEATURES = ["e0_wh_per_km"]
+
+# Physical monotonic signs for "energy" (Wh/km) regression:
+# heavier car, larger Cd/A, steeper climb, and headwind all strictly increase Wh/km.
+MONOTONIC_POSITIVE_ENERGY = {
+    "kerb_weight_kg",
+    "drag_coefficient",
+    "frontal_area_m2",
+    "elevation_gain_per_km",
+    "headwind_mps",
+}
 
 QUANTILES = {
     "p10": 0.10,
@@ -95,8 +107,18 @@ SIM_TEST_N_EVS = 3                 # held-out simulated test EVs when >= 12 EVs
 RANDOM_SEED = 42
 
 
-def _make_model(alpha: float) -> HistGradientBoostingRegressor:
-    return HistGradientBoostingRegressor(quantile=alpha, **HGBR_PARAMS)
+def _monotonic_cst(feature_cols: list[str], mode: str) -> list[int]:
+    """Return per-feature monotonic constraint list {-1, 0, +1} for HistGBR."""
+    if mode != "energy":
+        return [0] * len(feature_cols)
+    return [1 if col in MONOTONIC_POSITIVE_ENERGY else 0 for col in feature_cols]
+
+
+def _make_model(alpha: float, monotonic_cst: list[int] | None = None) -> HistGradientBoostingRegressor:
+    params = dict(HGBR_PARAMS)
+    if monotonic_cst is not None and any(c != 0 for c in monotonic_cst):
+        params["monotonic_cst"] = monotonic_cst
+    return HistGradientBoostingRegressor(quantile=alpha, **params)
 
 
 def _pinball_loss(y_true: np.ndarray, y_pred: np.ndarray, tau: float) -> float:
@@ -153,6 +175,7 @@ def _train_single_target(
     mode: Literal["energy", "ratio"],
     save_artifacts: bool = True,
     apply_conformal_default: bool = False,
+    use_monotonic: bool = False,
 ) -> tuple[dict, dict]:
     """
     Train quantile models for one target mode ("energy" or "ratio").
@@ -200,12 +223,14 @@ def _train_single_target(
     cv_preds: dict[str, np.ndarray] = {}
     quantile_metrics: dict[str, dict] = {}
 
+    mono_cst = _monotonic_cst(feature_cols, mode) if use_monotonic else None
+
     for name, alpha in QUANTILES.items():
         target_col = f"{name}_ratio" if (mode == "ratio" and f"{name}_ratio" in df.columns) else f"{name}_wh_per_km"
         y_dev = df_dev[target_col].values
         y_all = df[target_col].values
 
-        model = _make_model(alpha)
+        model = _make_model(alpha, monotonic_cst=mono_cst)
         oof_pred = np.zeros_like(y_dev, dtype=float)
         maes: list[float] = []
         for tr_idx, va_idx in cv.split(X_dev, y_dev, groups_dev):
@@ -427,9 +452,9 @@ def _predict_ml_road_case(
     q_upper = float(bundle["q_one_sided_upper"])
 
     leg_preds = []
-    for spd, hw_frac in [
-        (SCENARIO["city_speed_kmh"], 0.0),
-        (SCENARIO["highway_speed_kmh"], 1.0),
+    for spd, urban_f, mixed_f, hw_f in [
+        (SCENARIO["city_speed_kmh"], 1.0, 0.0, 0.0),
+        (SCENARIO["highway_speed_kmh"], 0.0, 1.0, 0.0),
     ]:
         e0 = float(simulate_energy_simple(
             ev=ev,
@@ -454,8 +479,12 @@ def _predict_ml_road_case(
             SCENARIO["distance_per_leg_km"],
             0.0, 0.0, 0.0,
             spd,
-            hw_frac,
+            hw_f,
+            urban_f,
+            mixed_f,
+            0.0,  # constant speed per leg
             SCENARIO["temperature_c"],
+            0.0,  # headwind_mps = 0.0 in fixed road-test scenario
             SCENARIO["num_passengers"],
             int(SCENARIO["ac_on"]),
             1,  # normal driving_style_code
@@ -525,6 +554,60 @@ def _road_test_metrics(
         k1 = int(sum(m <= u for m, u in zip(meas, one_sided_uppers)))
         out["one_sided_conservative_coverage"] = round(k1 / len(cases), 4)
     return out
+
+
+def _benchmark_runtime_speed(bundle: dict, n_mc_draws: int = 1000) -> dict:
+    """
+    Compare wall-clock latency to score all EVs via vectorised ML batch vs direct Monte Carlo.
+    """
+    import time
+    from app.ml.data_gen import _sample_config
+    from app.seed import load_ev_specs
+    from app.simulator import EVSpecs, simulate_energy_simple
+
+    specs = load_ev_specs()
+    evs = [EVSpecs(**s) for s in specs.values()]
+    n_evs = len(evs)
+    models = bundle["models"]
+    mode = bundle["mode"]
+
+    # Time vectorised ML predict (including e0 physics computation if ratio mode)
+    t0 = time.perf_counter()
+    rows = []
+    for ev in evs:
+        row = [
+            ev.battery_capacity_kwh, ev.usable_battery_kwh, ev.kerb_weight_kg,
+            ev.drag_coefficient, ev.frontal_area_m2, ev.motor_power_kw,
+            120.0, 5.0, 2.5, 2.5, 65.0, 0.25, 0.25, 0.50, 12.0,
+            28.0, 0.0, 2, 1, 1,
+        ]
+        if mode == "ratio":
+            e0 = simulate_energy_simple(ev, 120.0, 300.0, 300.0, 65.0, 28.0, num_passengers=2, ac_on=True).total_wh_per_km
+            row.append(e0)
+        rows.append(row)
+    X = np.asarray(rows, dtype=float)
+    p10 = models["p10"].predict(X)
+    p50 = models["p50"].predict(X)
+    p90 = models["p90"].predict(X)
+    _enforce_sorted_quantiles(p10, p50, p90)
+    ml_ms = (time.perf_counter() - t0) * 1000.0
+
+    # Time direct Monte Carlo (n_mc_draws * n_evs)
+    rng = np.random.default_rng(42)
+    t1 = time.perf_counter()
+    for ev in evs:
+        for _ in range(n_mc_draws):
+            cfg = _sample_config(rng)
+            simulate_energy_simple(ev, 120.0, 300.0, 300.0, 65.0, 28.0, num_passengers=2, ac_on=True, config=cfg)
+    mc_ms = (time.perf_counter() - t1) * 1000.0
+
+    return {
+        "n_evs": n_evs,
+        "n_mc_draws_per_ev": n_mc_draws,
+        "ml_batch_ms": round(ml_ms, 2),
+        "direct_monte_carlo_ms": round(mc_ms, 2),
+        "speedup_factor": round(mc_ms / max(ml_ms, 0.01), 1),
+    }
 
 
 def _evaluate_road_test_suite(
@@ -624,10 +707,17 @@ def _select_simplest_method(comparison: dict) -> tuple[str, str, str]:
             best_ml = (name, m)
             break
 
-    # Runtime emulator target choice among ML models (always prefer ratio if not worse than energy)
+    # Runtime emulator target choice among ML models:
+    # Prefer "ratio" when its road-test error is lower/equal AND it still reaches
+    # Monte Carlo / nominal (>=0.80) band coverage (avoid rewarding overly wide uncalibrated bands).
     rec_target = "energy"
-    if r and e and r.get("mae_wh_per_km", 999.0) <= e.get("mae_wh_per_km", 999.0) and r.get("coverage", 0.0) >= e.get("coverage", 0.0):
-        rec_target = "ratio"
+    if r and e:
+        r_cov = r.get("coverage", 0.0)
+        e_cov = e.get("coverage", 0.0)
+        if r.get("mae_wh_per_km", 999.0) <= e.get("mae_wh_per_km", 999.0) and (
+            r_cov >= e_cov or r_cov >= min(mc_cov, 0.80)
+        ):
+            rec_target = "ratio"
 
     if best_ml is None:
         return (
@@ -700,25 +790,44 @@ def train(
             b_r = bundle if mode == "ratio" else None
             results["road_test_comparison"] = _evaluate_road_test_suite(b_e, b_r)
     else:
-        # Evaluate BOTH energy and ratio targets + compare all 5 methods on road tests
-        summary_e, bundle_e = _train_single_target(df, mode="energy", save_artifacts=False)
-        summary_r, bundle_r = _train_single_target(df, mode="ratio", save_artifacts=False)
+        # Evaluate BOTH energy and ratio targets + monotonic-constrained energy + compare all methods
+        summary_e, bundle_e = _train_single_target(df, mode="energy", save_artifacts=False, use_monotonic=False)
+        summary_e_mono, bundle_e_mono = _train_single_target(df, mode="energy", save_artifacts=False, use_monotonic=True)
+        summary_r, bundle_r = _train_single_target(df, mode="ratio", save_artifacts=False, use_monotonic=False)
         road_cmp = _evaluate_road_test_suite(bundle_e, bundle_r)
+
+        from app.validation import _load_validation_cases
+        val_cases = _load_validation_cases()
+        mono_rows = [_predict_ml_road_case(bundle_e_mono, c["ev_name"], apply_conformal=False) for c in val_cases]
+        road_cmp["ml_energy_monotonic"] = _road_test_metrics(
+            val_cases,
+            [r[1] for r in mono_rows],
+            [(r[0], r[2]) for r in mono_rows],
+        )
+
         selected_method, rec_target, rationale = _select_simplest_method(road_cmp)
         apply_conf = selected_method == "ml_conformal"
 
         # Save the selected ML emulator target (energy vs ratio) cleanly on disk
-        primary_summary, _ = _train_single_target(
+        primary_summary, primary_bundle = _train_single_target(
             df,
             mode=rec_target,  # type: ignore[arg-type]
             save_artifacts=True,
             apply_conformal_default=apply_conf,
+        )
+        speed_bench = _benchmark_runtime_speed(primary_bundle)
+        honest_ml_summary = (
+            f"Speed vs accuracy verdict: vectorised ML ({rec_target}) evaluates {speed_bench['n_evs']} EVs "
+            f"in {speed_bench['ml_batch_ms']:.2f} ms vs {speed_bench['direct_monte_carlo_ms']:.1f} ms for "
+            f"{speed_bench['n_mc_draws_per_ev']}-draw Monte Carlo ({speed_bench['speedup_factor']}x faster). "
+            f"{rationale}"
         )
         results = {
             **primary_summary,
             "selected_method": selected_method,
             "selected_ml_emulator_target": rec_target,
             "selection_rationale": rationale,
+            "runtime_speed_benchmark": speed_bench,
             "simulated_comparison": {
                 "label": "simulated",
                 "energy": {
@@ -726,6 +835,12 @@ def train(
                     "quantile_models": summary_e["quantile_models"],
                     "band_coverage_simulated": summary_e["band_coverage_simulated"],
                     "conformal": summary_e["conformal"],
+                },
+                "energy_monotonic": {
+                    "p50_metrics_simulated": summary_e_mono["p50_metrics_simulated"],
+                    "quantile_models": summary_e_mono["quantile_models"],
+                    "band_coverage_simulated": summary_e_mono["band_coverage_simulated"],
+                    "monotonic_constraints": MONOTONIC_POSITIVE_ENERGY and sorted(MONOTONIC_POSITIVE_ENERGY),
                 },
                 "ratio": {
                     "p50_metrics_simulated": summary_r["p50_metrics_simulated"],
@@ -738,7 +853,7 @@ def train(
             "note": (
                 "Simulated metrics are labelled 'simulated' (GroupKFold + held-out EVs). "
                 "Road-test metrics are labelled 'road test' (16 Autocar India cases). "
-                + rationale
+                + honest_ml_summary
             ),
         }
 

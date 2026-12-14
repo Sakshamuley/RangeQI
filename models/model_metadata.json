@@ -1,7 +1,7 @@
 {
-  "version": "ratio-20261210T121143Z-1a56b3fc",
-  "created_at": "2026-12-10T12:11:43.226515+00:00",
-  "git_commit": "c847621",
+  "version": "ratio-20261214T045230Z-1a56b3fc",
+  "created_at": "2026-12-14T04:52:30.130325+00:00",
+  "git_commit": "df6ff3d",
   "ev_specs_hash": "1a56b3fc6668cee9cf0d47e7a0245cfb2525d10863b416aae50c10ff594a8d5a",
   "calibrated_params_hash": "fa61a64d770f9b580dd6fc82518318d37d0abe48d71cec63f071d074de08cfbf",
   "training_row_count": 4800,

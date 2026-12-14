@@ -31,7 +31,7 @@ import pandas as pd
 
 from app.physics_config import PhysicsConfig
 from app.seed import load_ev_specs  # single source of truth: ev_models_seed.csv
-from app.simulator import EVSpecs, simulate_energy_simple
+from app.simulator import EVSpecs, SegmentData, simulate_energy, simulate_energy_simple
 
 logger = logging.getLogger(__name__)
 
@@ -129,35 +129,87 @@ def _sample_config(rng: np.random.Generator) -> PhysicsConfig:
 
 
 def _sample_trip(rng: np.random.Generator) -> dict:
-    """Sample one trip scenario (EV-independent features)."""
-    # Distance: log-uniform 5–500 km
+    """
+    Sample one realistic multi-segment trip matching OSRM-derived route features:
+      - Variable road-class speeds across 3-6 legs (urban <50, mixed 50-90, highway >=90 km/h)
+      - Distance-weighted urban_fraction, mixed_fraction, highway_fraction, speed_std_kmh
+      - Bidirectional terrain gradients (both net climb and net descent trips)
+      - Known weather headwind component (m/s) along route bearing
+    """
     distance_km = float(np.exp(rng.uniform(np.log(5), np.log(500))))
-
-    # Terrain
     terrain = str(rng.choice(list(TERRAIN_CLASSES), p=TERRAIN_PROBS))
     grad_lo, grad_hi = TERRAIN_CLASSES[terrain]
-    mean_abs_gradient_mpkm = float(rng.uniform(grad_lo, grad_hi))
 
-    # Elevation: gain ≈ half distance × gradient; loss correlated with gain
-    gain_per_km = mean_abs_gradient_mpkm * 0.5
-    gain_m  = gain_per_km * distance_km
-    loss_m  = gain_m * float(rng.uniform(0.70, 1.00))   # net elev change small
+    # Route archetype determines leg-by-leg road-class speed mixture (Phase 6.3 + 6.5)
+    archetype = str(rng.choice(
+        ["urban_commute", "suburban_arterial", "intercity_highway", "mixed_corridor"],
+        p=[0.25, 0.25, 0.30, 0.20],
+    ))
+    n_legs = int(rng.integers(3, 7))
+    raw_weights = rng.dirichlet(np.ones(n_legs))
+    leg_dists_km = [float(distance_km * w) for w in raw_weights]
 
-    # Road class and speed
-    road_class = str(rng.choice(list(ROAD_CLASS_SPEED), p=ROAD_CLASS_PROBS))
-    spd_lo, spd_hi = ROAD_CLASS_SPEED[road_class]
-    avg_speed_kmh = float(rng.uniform(spd_lo, spd_hi))
-    if road_class == "highway":
-        highway_fraction = 1.0
-    elif road_class == "urban":
-        highway_fraction = 0.0
-    else:
-        highway_fraction = float(rng.uniform(0.10, 0.50))
+    archetype_probs = {
+        "urban_commute":     [0.75, 0.25, 0.00],
+        "suburban_arterial": [0.35, 0.50, 0.15],
+        "intercity_highway": [0.15, 0.35, 0.50],
+        "mixed_corridor":    [0.30, 0.40, 0.30],
+    }[archetype]
 
-    # Temperature (season + Gaussian noise)
+    leg_speeds: list[float] = []
+    segments: list[SegmentData] = []
+    total_gain_m = 0.0
+    total_loss_m = 0.0
+    total_time_h = 0.0
+
+    urban_km = 0.0
+    mixed_km = 0.0
+    highway_km = 0.0
+
+    for d_leg_km in leg_dists_km:
+        rc = str(rng.choice(["urban", "mixed", "highway"], p=archetype_probs))
+        spd_lo, spd_hi = {
+            "urban":   (18.0, 48.0),
+            "mixed":   (50.0, 88.0),
+            "highway": (90.0, 118.0),
+        }[rc]
+        spd = float(rng.uniform(spd_lo, spd_hi))
+        leg_speeds.append(spd)
+        total_time_h += d_leg_km / max(spd, 5.0)
+        if spd < 50.0:
+            urban_km += d_leg_km
+        elif spd < 90.0:
+            mixed_km += d_leg_km
+        else:
+            highway_km += d_leg_km
+
+        # Split each leg into an uphill and downhill micro-segment for realistic grades
+        g_mpkm = float(rng.uniform(grad_lo, grad_hi))
+        climb_frac = float(rng.uniform(0.30, 0.70))
+        d_up_m = max(d_leg_km * 1000.0 * climb_frac, 10.0)
+        d_dn_m = max(d_leg_km * 1000.0 * (1.0 - climb_frac), 10.0)
+        gain_leg = g_mpkm * d_leg_km * 0.5 * float(rng.uniform(0.6, 1.4))
+        loss_leg = g_mpkm * d_leg_km * 0.5 * float(rng.uniform(0.6, 1.4))
+        total_gain_m += gain_leg
+        total_loss_m += loss_leg
+        segments.append(SegmentData(gradient=gain_leg / d_up_m, length_m=d_up_m, speed_kmh=spd))
+        segments.append(SegmentData(gradient=-loss_leg / d_dn_m, length_m=d_dn_m, speed_kmh=spd))
+
+    avg_speed_kmh = distance_km / max(total_time_h, 1e-6)
+    mean_v = sum(s * d for s, d in zip(leg_speeds, leg_dists_km)) / max(distance_km, 1e-6)
+    var_v = sum(d * ((s - mean_v) ** 2) for s, d in zip(leg_speeds, leg_dists_km)) / max(distance_km, 1e-6)
+    speed_std_kmh = float(np.sqrt(max(var_v, 0.0)))
+
+    urban_fraction = urban_km / max(distance_km, 1e-6)
+    mixed_fraction = mixed_km / max(distance_km, 1e-6)
+    highway_fraction = highway_km / max(distance_km, 1e-6)
+    mean_abs_gradient_mpkm = ((total_gain_m + total_loss_m) / 2.0) / max(distance_km, 1e-6)
+
+    # Ambient weather: temperature + known headwind component along route (m/s)
     season = str(rng.choice(list(SEASON_TEMP_RANGE), p=SEASON_PROBS))
     t_lo, t_hi = SEASON_TEMP_RANGE[season]
     temperature_c = float(np.clip(rng.uniform(t_lo, t_hi) + rng.normal(0, 2), -5, 48))
+    headwind_mps = float(np.clip(rng.normal(0.0, 3.0), -12.0, 12.0))
 
     # Passengers 1–5
     num_passengers = int(rng.integers(1, 6))
@@ -179,19 +231,24 @@ def _sample_trip(rng: np.random.Generator) -> dict:
         "distance_km":            round(distance_km, 3),
         "terrain":                terrain,
         "mean_gradient_mpkm":     round(mean_abs_gradient_mpkm, 3),
-        "elevation_gain_per_km":  round(gain_per_km, 4),
-        "elevation_loss_per_km":  round(loss_m / distance_km, 4),
-        "elevation_gain_m":       round(gain_m, 2),
-        "elevation_loss_m":       round(loss_m, 2),
+        "elevation_gain_per_km":  round(total_gain_m / max(distance_km, 1e-6), 4),
+        "elevation_loss_per_km":  round(total_loss_m / max(distance_km, 1e-6), 4),
+        "elevation_gain_m":       round(total_gain_m, 2),
+        "elevation_loss_m":       round(total_loss_m, 2),
         "avg_speed_kmh":          round(avg_speed_kmh, 2),
-        "highway_fraction":       round(highway_fraction, 3),
-        "road_class":             road_class,
+        "urban_fraction":         round(urban_fraction, 4),
+        "mixed_fraction":         round(mixed_fraction, 4),
+        "highway_fraction":       round(highway_fraction, 4),
+        "speed_std_kmh":          round(speed_std_kmh, 2),
+        "road_class":             archetype,
         "temperature_c":          round(temperature_c, 2),
+        "headwind_mps":           round(headwind_mps, 2),
         "season":                 season,
         "num_passengers":         num_passengers,
         "ac_on":                  ac_on,
         "driving_style":          driving_style,
         "driving_style_code":     {"calm": 0, "normal": 1, "aggressive": 2}[driving_style],
+        "segments":               segments,
     }
 
 
@@ -233,18 +290,21 @@ def generate(
         for _ in range(n_trips):
             trip = _sample_trip(rng)
 
-            # Nominal physics estimate e_0 (for Phase 4 ratio target r = e_MC / e_0)
-            e0_res = simulate_energy_simple(
+            # Nominal physics estimate e_0 (for Phase 4/6 ratio target r = e_MC / e_0)
+            nom_cfg_with_wind = PhysicsConfig(
+                p_aux_kw=CALIB_P_AUX_KW,
+                eta_regen=CALIB_ETA_REGEN,
+                v_wind_mps=trip["headwind_mps"],
+            )
+            e0_res = simulate_energy(
                 ev=nominal_ev,
-                distance_km=trip["distance_km"],
-                elevation_gain_m=trip["elevation_gain_m"],
-                elevation_loss_m=trip["elevation_loss_m"],
+                segments=trip["segments"],
                 avg_speed_kmh=trip["avg_speed_kmh"],
                 temperature_c=trip["temperature_c"],
                 driving_style=trip["driving_style"],      # type: ignore[arg-type]
                 num_passengers=trip["num_passengers"],
                 ac_on=bool(trip["ac_on"]),
-                config=nominal_cfg,
+                config=nom_cfg_with_wind,
             )
             e0 = max(float(e0_res.total_wh_per_km), 1.0)
 
@@ -252,6 +312,16 @@ def generate(
             wh_samples: list[float] = []
             for _ in range(n_mc):
                 cfg = _sample_config(rng)
+                cfg = PhysicsConfig(
+                    crr=cfg.crr,
+                    eta_drive=cfg.eta_drive,
+                    eta_regen=cfg.eta_regen,
+                    p_aux_kw=cfg.p_aux_kw,
+                    v_wind_mps=trip["headwind_mps"] + cfg.v_wind_mps,
+                    hvac_base_kw=cfg.hvac_base_kw,
+                    hvac_heat_coef_kw_per_c=cfg.hvac_heat_coef_kw_per_c,
+                    hvac_cool_coef_kw_per_c=cfg.hvac_cool_coef_kw_per_c,
+                )
                 usable_frac = float(rng.uniform(USABLE_FRAC_LO, USABLE_FRAC_HI))
                 ev = EVSpecs(
                     battery_capacity_kwh=spec["battery_capacity_kwh"],
@@ -261,11 +331,9 @@ def generate(
                     frontal_area_m2=spec["frontal_area_m2"],
                     motor_power_kw=spec["motor_power_kw"],
                 )
-                res = simulate_energy_simple(
+                res = simulate_energy(
                     ev=ev,
-                    distance_km=trip["distance_km"],
-                    elevation_gain_m=trip["elevation_gain_m"],
-                    elevation_loss_m=trip["elevation_loss_m"],
+                    segments=trip["segments"],
                     avg_speed_kmh=trip["avg_speed_kmh"],
                     temperature_c=trip["temperature_c"],
                     driving_style=trip["driving_style"],      # type: ignore[arg-type]
@@ -295,7 +363,11 @@ def generate(
                 "elevation_loss_per_km": trip["elevation_loss_per_km"],
                 "avg_speed_kmh":         trip["avg_speed_kmh"],
                 "highway_fraction":      trip["highway_fraction"],
+                "urban_fraction":        trip["urban_fraction"],
+                "mixed_fraction":        trip["mixed_fraction"],
+                "speed_std_kmh":         trip["speed_std_kmh"],
                 "temperature_c":         trip["temperature_c"],
+                "headwind_mps":          trip["headwind_mps"],
                 "num_passengers":        trip["num_passengers"],
                 "ac_on":                 trip["ac_on"],
                 "driving_style_code":    trip["driving_style_code"],

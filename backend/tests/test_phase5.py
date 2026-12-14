@@ -139,11 +139,14 @@ class TestSampleTrip:
         hw = [t for t in trips if t["road_class"] == "highway"]
         assert all(t["highway_fraction"] == 1.0 for t in hw)
 
-    def test_elevation_loss_le_gain_times_factor(self):
-        """loss_m ≤ gain_m (correlated but always <= gain)."""
+    def test_road_class_fractions_sum_to_one(self):
+        """Multi-segment route fractions must partition distance cleanly (sum == 1.0)."""
         for i in range(100):
             t = _sample_trip(np.random.default_rng(i))
-            assert t["elevation_loss_m"] <= t["elevation_gain_m"] + 1e-6
+            total = t["urban_fraction"] + t["mixed_fraction"] + t["highway_fraction"]
+            assert total == pytest.approx(1.0, abs=1e-2)
+            assert t["elevation_gain_m"] >= 0.0
+            assert t["elevation_loss_m"] >= 0.0
 
 
 # ── 3. generate (small run) ───────────────────────────────────────────────────
@@ -204,15 +207,20 @@ class TestGenerate:
 
 # ── 4. train (tiny synthetic dataset) ────────────────────────────────────────
 
-def _make_tiny_df(n_evs: int = 4, n_per_ev: int = 20) -> pd.DataFrame:
-    """Create a tiny synthetic dataframe with the required columns."""
+def _make_tiny_df(n_evs: int = 8, n_per_ev: int = 20) -> pd.DataFrame:
+    """Create a tiny synthetic dataframe spanning EV weights with required columns."""
     rng = np.random.default_rng(0)
-    ev_pool = list(EV_SPECS.keys())[:n_evs]
+    all_evs = sorted(EV_SPECS.keys(), key=lambda k: EV_SPECS[k]["kerb_weight_kg"])
+    if n_evs >= len(all_evs):
+        ev_pool = all_evs
+    else:
+        idxs = np.linspace(0, len(all_evs) - 1, n_evs, dtype=int)
+        ev_pool = [all_evs[int(i)] for i in idxs]
     rows = []
     for ev_name in ev_pool:
         spec = EV_SPECS[ev_name]
         for _ in range(n_per_ev):
-            wh = float(rng.uniform(80, 200))
+            wh = float(rng.uniform(40, 120) + 0.05 * spec["kerb_weight_kg"])
             rows.append({
                 "ev_name": ev_name,
                 "battery_capacity_kwh": spec["battery_capacity_kwh"],
@@ -226,8 +234,12 @@ def _make_tiny_df(n_evs: int = 4, n_per_ev: int = 20) -> pd.DataFrame:
                 "elevation_gain_per_km": float(rng.uniform(0, 10)),
                 "elevation_loss_per_km": float(rng.uniform(0, 10)),
                 "avg_speed_kmh":        float(rng.uniform(20, 100)),
-                "highway_fraction":     float(rng.uniform(0, 1)),
+                "highway_fraction":     float(rng.uniform(0, 0.5)),
+                "urban_fraction":       float(rng.uniform(0, 0.5)),
+                "mixed_fraction":       float(rng.uniform(0, 0.5)),
+                "speed_std_kmh":        float(rng.uniform(0, 20)),
                 "temperature_c":        float(rng.uniform(10, 38)),
+                "headwind_mps":         float(rng.uniform(-6, 6)),
                 "num_passengers":       int(rng.integers(1, 5)),
                 "ac_on":                int(rng.integers(0, 2)),
                 "driving_style_code":   int(rng.integers(0, 3)),
@@ -245,8 +257,10 @@ class TestTrain:
 
     def test_feature_cols_list_correct(self):
         """All feature columns must be valid strings."""
-        assert len(FEATURE_COLS) == 16
+        assert len(FEATURE_COLS) == 20
         assert "claimed_range_km" not in FEATURE_COLS
+        for col in ("urban_fraction", "mixed_fraction", "speed_std_kmh", "headwind_mps"):
+            assert col in FEATURE_COLS
 
     def test_train_produces_models_and_json(self, tmp_path):
         df = _make_tiny_df()
@@ -302,7 +316,7 @@ class TestQuantilePredictor:
 
     def _predictor_with_model(self, tmp_path):
         """Return a predictor backed by a real (tiny) trained model."""
-        df = _make_tiny_df(n_evs=4, n_per_ev=25)
+        df = _make_tiny_df(n_evs=8, n_per_ev=25)
         csv_path = tmp_path / "td.csv"
         df.to_csv(csv_path, index=False)
 
