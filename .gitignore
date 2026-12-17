@@ -1,11 +1,42 @@
+# Python virtual environments
+venv/
+.venv/
 backend/venv/
-backend/data/rangeiq.db
-backend/data/training_data.csv
-backend/models/*.joblib
-frontend/node_modules/
-frontend/dist/
-.env
 __pycache__/
 *.pyc
+.pytest_cache/
+
+# SQLite databases and runtime WAL/SHM files
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+backend/data/rangeiq.db
+
+# Generated training dataset & legacy/pip logs
+backend/data/training_data.csv
+backend/pip_*.txt
+
+# Trained ML artifacts live at repo root `models/` (committed so startup loads
+# pre-trained artifacts directly without slow regeneration). Ignore legacy paths:
+backend/models/
 backend/app/data/
 backend/app/models/
+
+# Frontend build / deps
+frontend/node_modules/
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+dist/
+
+# Secrets / local env
+.env
+
+# Coverage, lint & type caches
+.coverage
+backend/.coverage
+backend/coverage.xml
+.mypy_cache/
+.ruff_cache/

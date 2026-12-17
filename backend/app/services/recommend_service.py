@@ -1,57 +1,57 @@
 """
-Recommendation pipeline — Phase 5+6.
+Recommendation pipeline — Phase 5+6 -> Phase 1.1–1.3 correctness & consistency.
 
-Phase 5 changes:
-  - `recommend()` is now a plain sync function (FastAPI runs it in threadpool).
-    The async route handler awaits the external I/O separately, then calls this.
-  - All candidate EVs are predicted in one vectorised DataFrame call per model
-    (one predict() call per quantile model, not one per EV).
-  - SHAP is NOT computed here; it is deferred to an explicit /explain endpoint.
-
-Phase 6 changes:
-  - `feasible_count` counts only Suitable EVs; `marginal_count` added.
-  - Tie groups: EVs whose range_margin_km values differ by < TIE_MARGIN_KM
-    share a tie_group id (shown in UI).
-  - Tie-breaking within tier: trip_energy_kwh ascending, then price ascending
-    (null price last).
-  - If no EV is Suitable, return a message and mark the three closest as
-    is_closest=True.
+Key rules:
+  - `feasible_count` counts only Suitable EVs; `marginal_count` counts Marginal.
+  - Range margin is computed from conservative P10 range matching the paper:
+    M = (R10 - Dr) / Dr; `p50_margin_km` / `p50_margin_pct` are returned separately.
+  - Tie groups: EVs in the same tier whose relative P10 margins differ by less
+    than TIE_MARGIN_REL (0.05 = 5% of required distance) share a `tie_group` id.
+  - `rank_by`: "margin" (default), "energy", or "price". Within Suitable, "energy"
+    sorts by trip_energy_kwh ascending and "price" by ex-showroom price ascending
+    (null last). Marginal and Not suitable keep their tiers.
+  - If no EV is Suitable, mark the three closest by margin as `is_closest=True`.
+  - Per-request and per-EV `data_quality` notes surface upstream API fallbacks
+    and assumed EV physics specs (Cd, frontal area, usable battery).
 
 Key constants (honest assumptions):
-  ELECTRICITY_PRICE_INR_PER_KWH  Rs 8 per kWh (representative Indian charging cost; assumed)
-  PETROL_PRICE_INR_PER_L         Rs 100 per litre (approximate; assumed)
-  PETROL_FUEL_EFFICIENCY_KM_PER_L 15 km/l (assumed average)
+  ELECTRICITY_PRICE_INR_PER_KWH        Rs 8 per kWh (assumed public charging)
+  PETROL_PRICE_INR_PER_L               Rs 100 per litre (approximate)
+  PETROL_KM_PER_L                      15 km/l (assumed average petrol car)
   GRID_EMISSION_FACTOR_KG_CO2_PER_KWH  0.72 (CEA 2022 national grid average)
-  PETROL_EMISSION_KG_CO2_PER_L   2.31 (combustion; well-known constant)
-  TIE_MARGIN_KM                  0.05 km (tie-group threshold; spec says "0.05")
+  PETROL_EMISSION_KG_CO2_PER_L         2.31 (combustion; IPCC standard)
+  TIE_MARGIN_REL                       0.05 (5% of required distance)
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import math
 import time
-from typing import Any, Literal, Optional
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any, Literal
 
-import numpy as np
-import pandas as pd
 from sqlalchemy.orm import Session
 
-from app.models import BODY_TYPES, EVModel, PredictionScan
-from app.physics_config import PhysicsConfig
+from app.core.ml.predict import QuantilePredictor
+from app.core.physics_config import PhysicsConfig
+from app.core.simulator import EVSpecs, SegmentData, simulate_energy
+from app.core.simulator import range_km as phys_range_km
+from app.models import EVModel, PredictionScan
 from app.schemas import (
     CarbonComparison,
-    EVRecommendResult,
+    DataQualityNote,
     EnergyTermBreakdown,
+    EVRecommendResult,
     RangeQuantiles,
+    RankBy,
     RecommendRequest,
     RecommendResponse,
 )
+from app.services.osrm_service import summarize_speed_profile
 from app.services.route_service import get_full_route
-from app.simulator import EVSpecs, SegmentData, simulate_energy, range_km as phys_range_km
-from app.ml.predict import QuantilePredictor
-from app.ml.train import FEATURE_COLS
+from app.services.weather_service import compute_headwind_mps
 
 logger = logging.getLogger(__name__)
 
@@ -62,14 +62,14 @@ PETROL_KM_PER_L                  = 15.0   # km/l -- assumed average petrol car
 GRID_EMISSION_KG_CO2_PER_KWH     = 0.72   # CEA 2022 national average
 PETROL_EMISSION_KG_CO2_PER_L     = 2.31   # combustion (IPCC standard)
 
-# Phase 6 tie-group threshold
-TIE_MARGIN_KM = 0.05   # EVs whose margins differ by < this share a tie_group
+# Tie-group threshold: relative margin difference (5% of required distance)
+TIE_MARGIN_REL = 0.05
 
 # Calibrated config loaded from data/calibrated_params.json at import time.
 def _load_calib_config() -> PhysicsConfig:
     """Load calibrated PhysicsConfig from JSON; fall back to defaults with a warning."""
     try:
-        from app.validation import load_calibrated_config  # noqa: PLC0415
+        from app.core.validation import load_calibrated_config  # noqa: PLC0415
         return load_calibrated_config()
     except FileNotFoundError as exc:
         logger.warning(
@@ -81,7 +81,7 @@ def _load_calib_config() -> PhysicsConfig:
 _CALIBRATED_CONFIG: PhysicsConfig = _load_calib_config()
 
 # Singleton ML predictor (loaded once per process)
-_predictor: Optional[QuantilePredictor] = None
+_predictor: QuantilePredictor | None = None
 
 
 def _get_predictor() -> QuantilePredictor:
@@ -91,16 +91,83 @@ def _get_predictor() -> QuantilePredictor:
     return _predictor
 
 
-def _segments_from_route(gradient_segments: list) -> list[SegmentData]:
-    """Convert route_service gradient_segments to simulator SegmentData list."""
+def get_scan_provenance_snapshot() -> tuple[str, dict[str, float]]:
+    """Return (model_version, calibrated_params_snapshot) for persisted scan history."""
+    predictor = _get_predictor()
+    if isinstance(predictor, QuantilePredictor) and predictor.is_ready:
+        model_version = predictor.version or f"{predictor.ml_target}-unversioned"
+    elif isinstance(predictor, QuantilePredictor) and predictor.is_loaded and predictor.is_stale:
+        model_version = f"physics_fallback (stale:{predictor.version or 'unknown'})"
+    else:
+        model_version = "physics_fallback"
+
+    calib_snapshot = {
+        "p_aux_kw": float(_CALIBRATED_CONFIG.p_aux_kw),
+        "eta_regen": float(_CALIBRATED_CONFIG.eta_regen),
+        "crr": float(_CALIBRATED_CONFIG.crr),
+        "eta_drive": float(_CALIBRATED_CONFIG.eta_drive),
+    }
+    return model_version, calib_snapshot
+
+
+def _segments_from_route(
+    gradient_segments: list,
+    segment_speeds_kmh: list[float] | None = None,
+) -> list[SegmentData]:
+    """Convert route_service gradient_segments + optional segment speeds to SegmentData list."""
     result = []
-    for item in gradient_segments:
+    for idx, item in enumerate(gradient_segments):
         if isinstance(item, (list, tuple)):
             g, l = float(item[0]), float(item[1])
         else:
             g, l = float(item["gradient"]), float(item["length_m"])
-        result.append(SegmentData(gradient=g, length_m=l))
+        spd = (
+            float(segment_speeds_kmh[idx])
+            if segment_speeds_kmh and idx < len(segment_speeds_kmh) and segment_speeds_kmh[idx] is not None
+            else None
+        )
+        result.append(SegmentData(gradient=g, length_m=l, speed_kmh=spd))
     return result
+
+
+def _resolve_wind(route_info: dict, req: Any) -> tuple[float | None, float | None, float]:
+    """
+    Resolve effective (wind_speed_mps, wind_direction_deg, headwind_mps),
+    honouring optional user request wind inputs over weather API values.
+    """
+    req_spd = getattr(req, "wind_speed_mps", None)
+    req_dir = getattr(req, "wind_direction_deg", None)
+    bearing = float(route_info.get("route_bearing_deg") or 0.0)
+    if req_spd is not None:
+        w_spd = float(req_spd)
+        w_dir = float(req_dir) if req_dir is not None else route_info.get("wind_direction_deg")
+        return round(w_spd, 2), w_dir, compute_headwind_mps(w_spd, w_dir, bearing)
+
+    w_spd_raw = route_info.get("wind_speed_mps")
+    w_spd_val = float(w_spd_raw) if w_spd_raw is not None else None
+    w_dir = route_info.get("wind_direction_deg")
+    if route_info.get("headwind_mps") is not None:
+        headwind = float(route_info["headwind_mps"])
+    else:
+        headwind = compute_headwind_mps(w_spd_val, w_dir, bearing)
+    return w_spd_val, w_dir, headwind
+
+
+def _route_speed_features(route_info: dict, avg_speed_kmh: float) -> dict[str, float]:
+    """Extract road-class fractions and speed dispersion with safe fallbacks for old mocks."""
+    if (
+        "urban_fraction" in route_info
+        and "mixed_fraction" in route_info
+        and "highway_fraction" in route_info
+        and "speed_std_kmh" in route_info
+    ):
+        return {
+            "urban_fraction": float(route_info["urban_fraction"]),
+            "mixed_fraction": float(route_info["mixed_fraction"]),
+            "highway_fraction": float(route_info["highway_fraction"]),
+            "speed_std_kmh": float(route_info["speed_std_kmh"]),
+        }
+    return summarize_speed_profile(route_info.get("segment_speeds_kmh") or [], default_speed_kmh=avg_speed_kmh)
 
 
 def _carbon(trip_energy_kwh: float, trip_distance_km: float) -> CarbonComparison:
@@ -171,11 +238,76 @@ def _ev_to_feature_row(
     }
 
 
+def build_ev_data_quality(ev_row: EVModel) -> tuple[list[str], DataQualityNote]:
+    """Return human-readable warnings and structured data-quality summary for one EV."""
+    ev_warnings: list[str] = []
+    reasons: list[str] = []
+
+    if ev_row.drag_coefficient_assumed:
+        ev_warnings.append(f"Cd for {ev_row.model_name} is assumed (not published)")
+        reasons.append("drag coefficient (Cd) assumed")
+    if ev_row.frontal_area_assumed:
+        ev_warnings.append(f"Frontal area for {ev_row.model_name} is assumed (not published)")
+        reasons.append("frontal area assumed")
+    if ev_row.usable_battery_assumed:
+        ev_warnings.append(f"Usable battery for {ev_row.model_name} is assumed (0.95 × nominal)")
+        reasons.append("usable battery assumed (0.95 × nominal)")
+
+    if not reasons:
+        dq = DataQualityNote(
+            level="high",
+            note="Key physics specs (Cd, frontal area, usable battery) are from published sources.",
+            reasons=[],
+        )
+    elif len(reasons) >= 3:
+        dq = DataQualityNote(
+            level="low",
+            note=f"Estimated specs for {ev_row.model_name}: {', '.join(reasons)}.",
+            reasons=reasons,
+        )
+    else:
+        dq = DataQualityNote(
+            level="medium",
+            note=f"Partially assumed specs for {ev_row.model_name}: {', '.join(reasons)}.",
+            reasons=reasons,
+        )
+    return ev_warnings, dq
+
+
+def build_request_data_quality(
+    route_info: dict,
+    ml_available: bool = True,
+) -> DataQualityNote:
+    """Return structured confidence / data-quality note for the request's route inputs."""
+    reasons: list[str] = []
+    if route_info.get("route_fallback"):
+        reasons.append("OSRM routing unavailable (straight-line × 1.3 fallback used)")
+    if route_info.get("elevation_fallback"):
+        reasons.append("Open-Elevation unavailable (flat 0 m gradient fallback used)")
+    if route_info.get("weather_fallback"):
+        reasons.append("OpenWeatherMap unavailable (seasonal temperature fallback used)")
+    if not ml_available:
+        reasons.append("ML quantile models unavailable (±15% physics fallback used)")
+
+    if not reasons:
+        return DataQualityNote(
+            level="high",
+            note="Live OSRM route, elevation profile, and weather fetched with ML quantile band.",
+            reasons=[],
+        )
+    level: Literal["high", "medium", "low"] = "medium" if len(reasons) == 1 else "low"
+    return DataQualityNote(
+        level=level,
+        note=f"Fallbacks active ({len(reasons)}): {'; '.join(reasons)}.",
+        reasons=reasons,
+    )
+
+
 def _evaluate_ev(
     ev_row: EVModel,
     segments: list[SegmentData],
     route_info: dict,
-    req: RecommendRequest,
+    req: Any,
     required_km: float,
     trip_distance_km: float,
     warnings_out: list[str],
@@ -195,7 +327,10 @@ def _evaluate_ev(
         motor_power_kw=ev_row.motor_power_kw,
     )
 
-    # ── Physics model (calibrated config, OSRM segments) ─────────────────────
+    # ── Physics model (calibrated config + wind + OSRM segment speeds) ──────
+    luggage_kg = float(getattr(req, "luggage_kg", 0.0) or 0.0)
+    _, _, headwind_mps = _resolve_wind(route_info, req)
+    eff_cfg = replace(_CALIBRATED_CONFIG, v_wind_mps=headwind_mps)
     phys_result = simulate_energy(
         ev=ev,
         segments=segments,
@@ -205,7 +340,8 @@ def _evaluate_ev(
         num_passengers=req.num_passengers,
         ac_on=req.ac_on,
         altitude_m=route_info.get("start_elevation_m", 0.0),
-        config=_CALIBRATED_CONFIG,
+        luggage_kg=luggage_kg,
+        config=eff_cfg,
     )
 
     # ── ML quantile predictor (vectorised results passed in) ──────────────────
@@ -218,6 +354,7 @@ def _evaluate_ev(
         mean_grad = ((gain_m + loss_m) / 2.0) / max(distance_km, 1.0)
         gain_per_km = gain_m / max(distance_km, 1.0)
         loss_per_km = loss_m / max(distance_km, 1.0)
+        spd_feats = _route_speed_features(route_info, route_info["avg_speed_kmh"])
         ml_pred = predictor.predict(
             ev=ev,
             distance_km=distance_km,
@@ -225,13 +362,19 @@ def _evaluate_ev(
             elevation_gain_per_km=gain_per_km,
             elevation_loss_per_km=loss_per_km,
             avg_speed_kmh=route_info["avg_speed_kmh"],
-            highway_fraction=min(route_info["avg_speed_kmh"] / 90.0, 1.0),
+            highway_fraction=spd_feats["highway_fraction"],
             temperature_c=route_info["temperature_c"],
             num_passengers=req.num_passengers,
             ac_on=req.ac_on,
             driving_style=req.driving_style,
             elevation_gain_m=gain_m,
             elevation_loss_m=loss_m,
+            urban_fraction=spd_feats["urban_fraction"],
+            mixed_fraction=spd_feats["mixed_fraction"],
+            speed_std_kmh=spd_feats["speed_std_kmh"],
+            headwind_mps=headwind_mps,
+            luggage_kg=luggage_kg,
+            segments=segments,
         )
         for w in ml_pred.warnings:
             if w not in warnings_out:
@@ -249,8 +392,12 @@ def _evaluate_ev(
     p90_range = phys_range_km(ev, ml_p10)   # optimistic
 
     verd = _verdict(p10_range, p50_range, required_km)
-    margin_km  = round(p50_range - required_km, 1)
-    margin_pct = round(margin_km / max(required_km, 1.0) * 100, 1)
+    denom_km = max(required_km, 1.0)
+    # Paper margin: M = (R10 - Dr) / Dr from conservative P10 range
+    p10_margin_km  = round(p10_range - required_km, 1)
+    p10_margin_pct = round((p10_range - required_km) / denom_km * 100.0, 1)
+    p50_margin_km  = round(p50_range - required_km, 1)
+    p50_margin_pct = round((p50_range - required_km) / denom_km * 100.0, 1)
 
     # ── Energy and cost ───────────────────────────────────────────────────────
     wh_per_km       = phys_result.total_wh_per_km
@@ -268,11 +415,7 @@ def _evaluate_ev(
         total_wh_per_km=phys_result.total_wh_per_km,
     )
 
-    ev_warnings: list[str] = []
-    if ev_row.drag_coefficient_assumed:
-        ev_warnings.append(f"Cd for {ev_row.model_name} is assumed (not published)")
-    if ev_row.usable_battery_assumed:
-        ev_warnings.append(f"Usable battery for {ev_row.model_name} is assumed (0.95 × nominal)")
+    ev_warnings, ev_data_quality = build_ev_data_quality(ev_row)
 
     return EVRecommendResult(
         ev_model_id=ev_row.id,
@@ -280,23 +423,30 @@ def _evaluate_ev(
         variant=ev_row.variant,
         body_type=ev_row.body_type,
         ex_showroom_price_lakh=ev_row.ex_showroom_price_lakh,
+        price_date=ev_row.price_date,
+        price_source_url=ev_row.price_source_url,
         price_assumed=ev_row.price_assumed,
         claimed_range_km=ev_row.claimed_range_km,
         claimed_cycle=ev_row.claimed_cycle,
+        spec_source_url=ev_row.spec_source_url,
+        verified=bool(ev_row.verified),
         predicted_range=RangeQuantiles(
             p10=round(p10_range, 1),
             p50=round(p50_range, 1),
             p90=round(p90_range, 1),
         ),
         verdict=verd,
-        range_margin_km=margin_km,
-        range_margin_pct=margin_pct,
+        range_margin_km=p10_margin_km,
+        range_margin_pct=p10_margin_pct,
+        p50_margin_km=p50_margin_km,
+        p50_margin_pct=p50_margin_pct,
         trip_energy_kwh=trip_energy_kwh,
         energy_wh_per_km=round(wh_per_km, 2),
         trip_cost_inr=trip_cost_inr,
         energy_breakdown=breakdown,
         carbon=_carbon(trip_energy_kwh, trip_distance_km),
         warnings=ev_warnings,
+        data_quality=ev_data_quality,
     )
 
 
@@ -305,8 +455,9 @@ def _evaluate_ev(
 def _predict_all_evs_vectorised(
     evs: list[EVModel],
     route_info: dict,
-    req: RecommendRequest,
-) -> tuple[list[float], list[float], list[float], bool, list[str]]:
+    req: Any,
+    segments: list[SegmentData] | None = None,
+) -> tuple[Sequence[float | None], Sequence[float | None], Sequence[float | None], bool, list[str]]:
     """
     Predict p10/p50/p90 Wh/km for ALL evs in a single vectorised call per model
     via QuantilePredictor.predict_batch (supports energy, ratio, conformal).
@@ -316,18 +467,18 @@ def _predict_all_evs_vectorised(
 
     if not isinstance(predictor, QuantilePredictor):
         return (
-            [None] * len(evs),  # type: ignore[list-item]
-            [None] * len(evs),  # type: ignore[list-item]
-            [None] * len(evs),  # type: ignore[list-item]
+            [None] * len(evs),
+            [None] * len(evs),
+            [None] * len(evs),
             False, [],
         )
 
     if not predictor.is_ready:
         warn = predictor._load_error or "ML model unavailable; using physics fallback."
         return (
-            [None] * len(evs),  # type: ignore[list-item]
-            [None] * len(evs),  # type: ignore[list-item]
-            [None] * len(evs),  # type: ignore[list-item]
+            [None] * len(evs),
+            [None] * len(evs),
+            [None] * len(evs),
             False, [warn],
         )
 
@@ -349,6 +500,12 @@ def _predict_all_evs_vectorised(
     mean_grad = ((gain_m + loss_m) / 2.0) / max(distance_km, 1.0)
     gain_per_km = gain_m / max(distance_km, 1.0)
     loss_per_km = loss_m / max(distance_km, 1.0)
+    spd_feats = _route_speed_features(route_info, route_info["avg_speed_kmh"])
+    _, _, headwind_mps = _resolve_wind(route_info, req)
+    luggage_kg = float(getattr(req, "luggage_kg", 0.0) or 0.0)
+    segs = segments if segments is not None else _segments_from_route(
+        route_info.get("gradient_segments", []), route_info.get("segment_speeds_kmh")
+    )
 
     t0 = time.monotonic()
     p10s, p50s, p90s, _src, warnings = predictor.predict_batch(
@@ -358,13 +515,19 @@ def _predict_all_evs_vectorised(
         elevation_gain_per_km=gain_per_km,
         elevation_loss_per_km=loss_per_km,
         avg_speed_kmh=route_info["avg_speed_kmh"],
-        highway_fraction=min(route_info["avg_speed_kmh"] / 90.0, 1.0),
+        highway_fraction=spd_feats["highway_fraction"],
         temperature_c=route_info["temperature_c"],
         num_passengers=req.num_passengers,
         ac_on=req.ac_on,
         driving_style=req.driving_style,
         elevation_gain_m=gain_m,
         elevation_loss_m=loss_m,
+        urban_fraction=spd_feats["urban_fraction"],
+        mixed_fraction=spd_feats["mixed_fraction"],
+        speed_std_kmh=spd_feats["speed_std_kmh"],
+        headwind_mps=headwind_mps,
+        luggage_kg=luggage_kg,
+        segments=segs,
     )
     elapsed_ms = (time.monotonic() - t0) * 1000.0
     logger.info(
@@ -375,44 +538,76 @@ def _predict_all_evs_vectorised(
     return p10s, p50s, p90s, True, warnings
 
 
-# ── Phase 6: Tie-group assignment and sorting ─────────────────────────────────
+# ── Phase 1 / Phase 6: Tie-group assignment and sorting ───────────────────────
 
-def _assign_tie_groups(results: list[EVRecommendResult]) -> list[EVRecommendResult]:
+def _assign_tie_groups(
+    results: list[EVRecommendResult],
+    required_km: float | None = None,
+) -> list[EVRecommendResult]:
     """
-    Group EVs whose range_margin_km differ by < TIE_MARGIN_KM.
-    Assign sequential tie_group id (0-based) within each suitability tier.
+    Group EVs whose P10 relative margins differ by < TIE_MARGIN_REL (0.05 = 5% of
+    required distance).  Assign sequential tie_group id (0-based) within each tier.
     """
     if not results:
         return results
 
-    # Sort by tier, then margin descending
-    results = sorted(results, key=lambda r: (TIER_ORDER[r.verdict], -r.range_margin_km))
+    # Sort by tier, then P10 margin descending
+    results = sorted(
+        results,
+        key=lambda r: (TIER_ORDER[r.verdict], -r.range_margin_km, -r.range_margin_pct),
+    )
+
+    def _rel_margin(res: EVRecommendResult) -> float:
+        if required_km is not None and required_km > 0:
+            return res.range_margin_km / required_km
+        return res.range_margin_pct / 100.0
 
     group_id = 0
-    # First result is anchor for group 0
-    results[0] = results[0].model_copy(update={"tie_group": group_id})
+    anchor = results[0]
+    anchor_rel = _rel_margin(anchor)
+    results[0] = anchor.model_copy(update={"tie_group": group_id})
 
     for i in range(1, len(results)):
-        prev = results[i - 1]
         curr = results[i]
-        # New tier always starts new group
-        if curr.verdict != prev.verdict:
+        curr_rel = _rel_margin(curr)
+        # New tier or relative margin difference >= TIE_MARGIN_REL starts a new group
+        if curr.verdict != anchor.verdict or abs(curr_rel - anchor_rel) >= TIE_MARGIN_REL:
             group_id += 1
-        elif abs(curr.range_margin_km - prev.range_margin_km) >= TIE_MARGIN_KM:
-            group_id += 1
+            anchor = curr
+            anchor_rel = curr_rel
         results[i] = curr.model_copy(update={"tie_group": group_id})
 
     return results
 
 
-def _sort_with_tiebreak(results: list[EVRecommendResult]) -> list[EVRecommendResult]:
+def _sort_with_tiebreak(
+    results: list[EVRecommendResult],
+    rank_by: RankBy = "margin",
+) -> list[EVRecommendResult]:
     """
-    Sort by: suitability tier, tie_group descending margin, then
-    within tie group: trip_energy_kwh ascending, then price ascending (null last).
+    Sort by suitability tier (Suitable -> Marginal -> Not suitable), then:
+      - rank_by == "margin": tie_group, trip_energy_kwh asc, price asc (null last)
+      - rank_by == "energy": within Suitable -> trip_energy_kwh asc (tie-break margin desc, price asc);
+        Marginal / Not suitable keep tier ordering by margin/tiebreak.
+      - rank_by == "price": within Suitable -> ex_showroom_price_lakh asc (null last, then energy asc);
+        Marginal / Not suitable keep tier ordering by margin/tiebreak.
     """
     def sort_key(r: EVRecommendResult):
+        tier = TIER_ORDER[r.verdict]
+        price_missing = r.ex_showroom_price_lakh is None
         price = r.ex_showroom_price_lakh if r.ex_showroom_price_lakh is not None else float("inf")
-        return (TIER_ORDER[r.verdict], r.tie_group, r.trip_energy_kwh, price)
+        if r.verdict == "Suitable" and rank_by == "energy":
+            return (tier, 0, r.trip_energy_kwh, -r.range_margin_km, price, r.model_name)
+        if r.verdict == "Suitable" and rank_by == "price":
+            return (tier, 0, int(price_missing), price, r.trip_energy_kwh, -r.range_margin_km, r.model_name)
+        return (
+            tier,
+            1,
+            r.tie_group if r.tie_group is not None else 0,
+            r.trip_energy_kwh,
+            price,
+            r.model_name,
+        )
 
     return sorted(results, key=sort_key)
 
@@ -439,15 +634,17 @@ def recommend(
     req: RecommendRequest,
     db: Session,
     route_info: dict | None = None,
+    session_id: str | None = None,
 ) -> RecommendResponse:
     """
-    Full recommendation pipeline (Phase 5+6, sync).
+    Full recommendation pipeline (sync).
 
     route_info may be pre-fetched by the async route handler (which awaited
     the external I/O).  If None, it is fetched synchronously (fallback for tests).
 
-    Returns a RecommendResponse with all EVs sorted by suitability then
-    tie_group then tie-breaking rules.  Never raises — fallbacks are warnings.
+    Returns a RecommendResponse with all EVs sorted by suitability tier then
+    ranking mode (`rank_by`: margin, energy, or price) and tie-breaking rules.
+    Never raises — fallbacks are surfaced as warnings + data_quality notes.
     """
     import asyncio  # noqa: PLC0415
 
@@ -473,24 +670,29 @@ def recommend(
     reserve_factor   = 1.0 + req.reserve_pct / 100.0
     required_km      = round(trip_distance_km * reserve_factor, 1)
 
-    segments = _segments_from_route(route_info["gradient_segments"])
+    segments = _segments_from_route(
+        route_info["gradient_segments"], route_info.get("segment_speeds_kmh")
+    )
+    wind_speed_mps, wind_direction_deg, headwind_mps = _resolve_wind(route_info, req)
 
     # ── 2. Filter EV catalogue ────────────────────────────────────────────────
     q = db.query(EVModel)
     if req.body_type:
         q = q.filter(EVModel.body_type == req.body_type)
     evs = q.order_by(EVModel.model_name).all()
+    candidate_count_before_price = len(evs)
 
     null_price_excluded = 0
-    if req.price_min_lakh is not None or req.price_max_lakh is not None:
+    price_filter_active = req.price_min_lakh is not None or req.price_max_lakh is not None
+    if price_filter_active:
         filtered = []
         for ev in evs:
             if ev.ex_showroom_price_lakh is None:
                 null_price_excluded += 1
                 continue
-            if req.price_min_lakh and ev.ex_showroom_price_lakh < req.price_min_lakh:
+            if req.price_min_lakh is not None and ev.ex_showroom_price_lakh < req.price_min_lakh:
                 continue
-            if req.price_max_lakh and ev.ex_showroom_price_lakh > req.price_max_lakh:
+            if req.price_max_lakh is not None and ev.ex_showroom_price_lakh > req.price_max_lakh:
                 continue
             filtered.append(ev)
         evs = filtered
@@ -502,7 +704,7 @@ def recommend(
 
     # ── 3. Phase 5: Vectorised ML prediction ─────────────────────────────────
     ml_p10s, ml_p50s, ml_p90s, ml_available, ml_warns = _predict_all_evs_vectorised(
-        evs, route_info, req
+        evs, route_info, req, segments=segments
     )
     if not ml_available:
         for w in ml_warns:
@@ -538,16 +740,18 @@ def recommend(
             "No EV could be evaluated. Check that all required physics specs are populated."
         )
     elif not evs:
-        fallback_warnings.append(
-            "No EVs match the given filters. "
-            "Note: all prices are currently NULL; price filters exclude all EVs."
-        )
+        if price_filter_active and candidate_count_before_price > 0 and null_price_excluded == candidate_count_before_price:
+            fallback_warnings.append(
+                "No EVs match the given filters because all candidate EVs currently have NULL prices."
+            )
+        else:
+            fallback_warnings.append("No EVs match the given filters.")
 
-    # ── 5. Phase 6: Assign tie groups then sort ───────────────────────────────
-    results = _assign_tie_groups(results)
-    results = _sort_with_tiebreak(results)
+    # ── 5. Assign tie groups then sort ────────────────────────────────────────
+    results = _assign_tie_groups(results, required_km=required_km)
+    results = _sort_with_tiebreak(results, rank_by=req.rank_by)
 
-    # ── 6. Phase 6: Counts and closest EVs ───────────────────────────────────
+    # ── 6. Counts and closest EVs ─────────────────────────────────────────────
     feasible_count  = sum(1 for r in results if r.verdict == "Suitable")
     marginal_count  = sum(1 for r in results if r.verdict == "Marginal")
 
@@ -559,32 +763,47 @@ def recommend(
         )
         results = _mark_closest(results, n=3)
 
-    # ── 7. Persist scan ───────────────────────────────────────────────────────
+    # ── 7. Persist full scan output for shareable /results/:scanId ───────────
+    model_version, calib_snapshot = get_scan_provenance_snapshot()
+    route_profile = route_info.get("profile", [])[:200]
+    waypoints = route_info.get("waypoints", [])[:200]
+    req_data_quality = build_request_data_quality(route_info, ml_available=ml_available or not ev_ml_warns)
+
     scan = PredictionScan(
+        session_id=session_id,
         input_json=json.dumps(req.model_dump()),
-        output_json=json.dumps({
-            "feasible_count": feasible_count,
-            "marginal_count": marginal_count,
-            "top_verdict": results[0].verdict if results else None,
-        }),
+        output_json="{}",
+        model_version=model_version,
+        calibrated_params_json=json.dumps(calib_snapshot),
     )
     db.add(scan)
-    db.commit()
-    db.refresh(scan)
+    db.flush()
 
-    route_profile = route_info.get("profile", [])
-
-    return RecommendResponse(
+    response = RecommendResponse(
         scan_id=scan.id,
         trip_distance_km=round(trip_distance_km, 2),
         route_distance_km=round(distance_km, 2),
         temperature_c=round(route_info["temperature_c"], 1),
+        wind_speed_mps=wind_speed_mps,
+        wind_direction_deg=wind_direction_deg,
+        headwind_mps=headwind_mps,
         elevation_gain_m=round(route_info["elevation_gain_m"], 1),
         elevation_loss_m=round(route_info["elevation_loss_m"], 1),
         required_km=required_km,
+        rank_by=req.rank_by,
+        round_trip=req.round_trip,
         feasible_count=feasible_count,
         marginal_count=marginal_count,
         recommendations=results,
-        route_profile=route_profile[:200],
+        route_profile=route_profile,
+        waypoints=waypoints,
         fallback_warnings=fallback_warnings,
+        data_quality=req_data_quality,
     )
+    stored_output = response.model_dump()
+    stored_output["top_verdict"] = results[0].verdict if results else None
+    scan.output_json = json.dumps(stored_output)
+    db.commit()
+    db.refresh(scan)
+
+    return response

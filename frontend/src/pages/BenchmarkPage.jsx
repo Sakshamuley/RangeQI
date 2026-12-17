@@ -6,30 +6,12 @@
  * 5-case and LOO settings with Wilson 95% CIs), LOO validation, bootstrap CIs,
  * and calibration-set Gaadify cross-check notice.
  */
-import { useEffect, useState } from 'react'
-import { Bar } from 'react-chartjs-2'
-import {
-  Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend,
-} from 'chart.js'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { getBenchmark, getValidation } from '../api/client'
+import { formatApiError } from '../api/errors'
+import { ChartSkeleton, ResultsSkeleton } from '../components/Skeletons'
 
-ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend)
-
-const CHART_OPTIONS = {
-  responsive: true,
-  plugins: {
-    legend: { labels: { color: '#94a3b8', font: { size: 11 } } },
-    title: { display: false },
-  },
-  scales: {
-    x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#1e293b' } },
-    y: {
-      ticks: { color: '#94a3b8', font: { size: 10 } },
-      grid:  { color: '#1e293b' },
-      title: { display: true, text: 'MAE (Wh/km)', color: '#64748b', font: { size: 10 } },
-    },
-  },
-}
+const BenchmarkChart = lazy(() => import('../components/BenchmarkChart'))
 
 const fmt = (v, d = 2) => (v != null && Number.isFinite(v) ? Number(v).toFixed(d) : '—')
 const pct = (v) => (v != null && Number.isFinite(v) ? `${(Number(v) * 100).toFixed(1)}%` : '—')
@@ -42,7 +24,7 @@ export default function BenchmarkPage() {
   useEffect(() => {
     Promise.allSettled([getBenchmark(), getValidation()]).then(([b, v]) => {
       if (b.status === 'fulfilled') setBenchmark(b.value)
-      else setError('Benchmark data unavailable — ensure backend has trained models and run calibration.')
+      else setError(formatApiError(b.reason, 'Benchmark data unavailable — ensure backend has trained models and run calibration.'))
       if (v.status === 'fulfilled') setValidation(v.value)
     })
   }, [])
@@ -52,18 +34,8 @@ export default function BenchmarkPage() {
   const qLabels = qKeys.map(k => `q${k}`)
   const qMAEs   = qKeys.map(k => quantileModels[k]?.cv_mae_wh_per_km ?? quantileModels[k]?.mae ?? null)
 
-  const chartData = {
-    labels: qLabels.length ? qLabels : ['p10', 'p50', 'p90'],
-    datasets: [{
-      label: 'CV MAE (Wh/km) [simulated]',
-      data: qMAEs.length ? qMAEs : [],
-      backgroundColor: ['rgba(99,102,241,0.7)', 'rgba(16,185,129,0.7)', 'rgba(245,158,11,0.7)'],
-      borderRadius: 4,
-    }],
-  }
-
-  if (error && !benchmark) return <div className="text-amber-400 text-sm">{error}</div>
-  if (!benchmark) return <p className="text-slate-400">Loading benchmark data…</p>
+  if (error && !benchmark) return <div role="alert" aria-live="assertive" className="text-amber-300 text-sm">{error}</div>
+  if (!benchmark) return <ResultsSkeleton />
 
   const calibParams = validation?.calibration_params
   const bandCov = validation?.band_coverage
@@ -115,7 +87,9 @@ export default function BenchmarkPage() {
               simulated
             </span>
           </div>
-          <Bar data={chartData} options={CHART_OPTIONS} />
+          <Suspense fallback={<ChartSkeleton />}>
+            <BenchmarkChart labels={qLabels} values={qMAEs} />
+          </Suspense>
         </div>
       )}
 

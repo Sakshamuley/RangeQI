@@ -10,7 +10,7 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.ml.data_gen import OUTPUT_PATH, save_training_csv
+from app.core.ml.data_gen import save_training_csv
 
 
 def main() -> None:

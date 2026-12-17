@@ -19,6 +19,8 @@ from typing import Any
 
 import httpx
 
+from app.services.resilience import OSRM_TIMEOUT, call_with_retry
+
 logger = logging.getLogger(__name__)
 
 OSRM_BASE_URL = os.getenv(
@@ -98,8 +100,9 @@ def interpolate_polyline(
 
 def parse_osrm_geometry(data: dict[str, Any]) -> dict[str, Any]:
     """
-    Extract route distance, duration and GeoJSON coordinates from an OSRM
-    /route response.  Raises ValueError if the response is malformed.
+    Extract route distance, duration, GeoJSON coordinates, and optional
+    per-edge speed/distance annotations from an OSRM /route response.
+    Raises ValueError if the response is malformed.
     """
     routes = data.get("routes")
     if not routes:
@@ -109,10 +112,135 @@ def parse_osrm_geometry(data: dict[str, Any]) -> dict[str, Any]:
     coords = geom.get("coordinates")
     if not coords:
         raise ValueError("OSRM route geometry is empty")
+
+    edge_speeds_mps: list[float] = []
+    edge_distances_m: list[float] = []
+    for leg in route.get("legs") or []:
+        ann = leg.get("annotation") or {}
+        spds = ann.get("speed")
+        dists = ann.get("distance")
+        if spds:
+            edge_speeds_mps.extend(float(s) for s in spds)
+            if dists and len(dists) == len(spds):
+                edge_distances_m.extend(float(d) for d in dists)
+
     return {
         "distance_m": float(route["distance"]),
         "duration_s": float(route["duration"]),
         "coordinates": coords,  # [[lon, lat], ...]
+        "edge_speeds_mps": edge_speeds_mps,
+        "edge_distances_m": edge_distances_m,
+    }
+
+
+def interpolate_segment_speeds(
+    coords: list[list[float]],
+    waypoints: list[dict[str, float]],
+    edge_speeds_mps: list[float] | None,
+    edge_distances_m: list[float] | None,
+    fallback_speed_kmh: float,
+) -> list[float]:
+    """
+    Map OSRM per-edge speeds (m/s) onto interpolated waypoint segments.
+    Returns one speed (km/h) per segment between consecutive waypoints.
+    """
+    n_segs = max(len(waypoints) - 1, 0)
+    if n_segs == 0:
+        return []
+    if not edge_speeds_mps or len(coords) < 2:
+        return [round(float(fallback_speed_kmh), 1)] * n_segs
+
+    n_edges = min(len(edge_speeds_mps), len(coords) - 1)
+    cum_edge_end: list[float] = []
+    edge_kmh: list[float] = []
+    cum = 0.0
+    for idx in range(n_edges):
+        if edge_distances_m and idx < len(edge_distances_m):
+            d_m = max(float(edge_distances_m[idx]), 0.0)
+        else:
+            lon1, lat1 = coords[idx]
+            lon2, lat2 = coords[idx + 1]
+            d_m = haversine_m(lat1, lon1, lat2, lon2)
+        cum += d_m
+        cum_edge_end.append(cum)
+        raw_mps = float(edge_speeds_mps[idx])
+        kmh = max(10.0, min(raw_mps * 3.6, 130.0)) if raw_mps > 0.0 else float(fallback_speed_kmh)
+        edge_kmh.append(kmh)
+
+    if cum <= 0.0:
+        return [round(float(fallback_speed_kmh), 1)] * n_segs
+
+    # Total waypoint polyline distance
+    seg_lengths = [
+        haversine_m(
+            waypoints[i - 1]["lat"], waypoints[i - 1]["lon"],
+            waypoints[i]["lat"], waypoints[i]["lon"],
+        )
+        for i in range(1, len(waypoints))
+    ]
+    total_wp_dist = sum(seg_lengths) or cum
+    scale = cum / total_wp_dist
+
+    seg_speeds: list[float] = []
+    edge_idx = 0
+    wp_cum = 0.0
+    for seg_d in seg_lengths:
+        mid_m = (wp_cum + 0.5 * seg_d) * scale
+        wp_cum += seg_d
+        while edge_idx < n_edges - 1 and cum_edge_end[edge_idx] < mid_m:
+            edge_idx += 1
+        seg_speeds.append(round(edge_kmh[edge_idx], 1))
+    return seg_speeds
+
+
+def summarize_speed_profile(
+    segment_speeds_kmh: list[float],
+    waypoints: list[dict[str, float]] | None = None,
+    default_speed_kmh: float = 60.0,
+) -> dict[str, float]:
+    """
+    Compute road-class distance shares and speed dispersion from per-segment speeds.
+    Road classes follow physics_config thresholds:
+      urban   < 50 km/h
+      mixed   50..90 km/h
+      highway >= 90 km/h
+    """
+    if not segment_speeds_kmh:
+        spd = float(default_speed_kmh)
+        return {
+            "urban_fraction": 1.0 if spd < 50.0 else 0.0,
+            "mixed_fraction": 1.0 if 50.0 <= spd < 90.0 else 0.0,
+            "highway_fraction": 1.0 if spd >= 90.0 else 0.0,
+            "speed_std_kmh": 0.0,
+        }
+
+    if waypoints and len(waypoints) == len(segment_speeds_kmh) + 1:
+        weights = [
+            max(
+                haversine_m(
+                    waypoints[i]["lat"], waypoints[i]["lon"],
+                    waypoints[i + 1]["lat"], waypoints[i + 1]["lon"],
+                ),
+                1.0,
+            )
+            for i in range(len(segment_speeds_kmh))
+        ]
+    else:
+        weights = [1.0] * len(segment_speeds_kmh)
+
+    tot_w = sum(weights) or 1.0
+    urban_w = sum(w for v, w in zip(segment_speeds_kmh, weights) if v < 50.0)
+    mixed_w = sum(w for v, w in zip(segment_speeds_kmh, weights) if 50.0 <= v < 90.0)
+    high_w = sum(w for v, w in zip(segment_speeds_kmh, weights) if v >= 90.0)
+
+    mean_v = sum(v * w for v, w in zip(segment_speeds_kmh, weights)) / tot_w
+    var_v = sum(w * ((v - mean_v) ** 2) for v, w in zip(segment_speeds_kmh, weights)) / tot_w
+
+    return {
+        "urban_fraction": round(urban_w / tot_w, 4),
+        "mixed_fraction": round(mixed_w / tot_w, 4),
+        "highway_fraction": round(high_w / tot_w, 4),
+        "speed_std_kmh": round(math.sqrt(max(var_v, 0.0)), 2),
     }
 
 
@@ -128,11 +256,15 @@ def _haversine_fallback(
     waypoints = interpolate_polyline(
         [[lon1, lat1], [lon2, lat2]], segment_m=SEGMENT_LENGTH_M
     )
+    seg_speeds = [assumed_speed_kmh] * max(len(waypoints) - 1, 0)
+    summary = summarize_speed_profile(seg_speeds, waypoints, assumed_speed_kmh)
     return {
         "distance_km": round(dist_m / 1000.0, 3),
         "duration_s": round(duration_s, 1),
         "avg_speed_kmh": assumed_speed_kmh,
         "waypoints": waypoints,
+        "segment_speeds_kmh": seg_speeds,
+        **summary,
         "fallback": True,
         "fallback_reason": (
             f"OSRM route unavailable ({reason}). "
@@ -144,8 +276,8 @@ def _haversine_fallback(
 # ── Thin HTTP wrapper (replaced by monkeypatch in tests) ─────────────────────
 
 async def _osrm_get(url: str) -> dict:
-    """Fetch OSRM route JSON.  Isolated so tests can monkeypatch this."""
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    """Fetch OSRM route JSON with explicit timeout. Isolated for monkeypatching in tests."""
+    async with httpx.AsyncClient(timeout=OSRM_TIMEOUT) as client:
         resp = await client.get(url)
         resp.raise_for_status()
         return resp.json()
@@ -158,7 +290,7 @@ async def fetch_osrm_route(
     lat2: float, lon2: float,
 ) -> dict[str, Any]:
     """
-    Fetch road route from OSRM and return geometry segmented at SEGMENT_LENGTH_M.
+    Fetch road route from OSRM with retries and circuit-breaker, segmented at SEGMENT_LENGTH_M.
 
     Returns dict with keys:
       distance_km, duration_s, avg_speed_kmh, waypoints [{lat, lon}],
@@ -166,27 +298,44 @@ async def fetch_osrm_route(
     """
     url = (
         f"{OSRM_BASE_URL}/{lon1},{lat1};{lon2},{lat2}"
-        f"?overview=full&geometries=geojson"
+        f"?overview=full&geometries=geojson&annotations=speed,distance,duration"
     )
     try:
-        data = await _osrm_get(url)
+        data = await call_with_retry("osrm", lambda: _osrm_get(url))
         parsed = parse_osrm_geometry(data)
         waypoints = interpolate_polyline(parsed["coordinates"], SEGMENT_LENGTH_M)
         dist_km = parsed["distance_m"] / 1000.0
         dur_s = parsed["duration_s"]
         speed_kmh = (dist_km / (dur_s / 3600.0)) if dur_s > 0 else 50.0
-        logger.info(
-            "OSRM: %.1f km, %.0f s, %.1f km/h, %d waypoints",
-            dist_km, dur_s, speed_kmh, len(waypoints),
+        seg_speeds = interpolate_segment_speeds(
+            parsed["coordinates"],
+            waypoints,
+            parsed.get("edge_speeds_mps"),
+            parsed.get("edge_distances_m"),
+            speed_kmh,
         )
+        summary = summarize_speed_profile(seg_speeds, waypoints, speed_kmh)
+        logger.info(
+            "OSRM: %.1f km, %.0f s, %.1f km/h, %d waypoints (urban=%.0f%% mixed=%.0f%% hwy=%.0f%%)",
+            dist_km, dur_s, speed_kmh, len(waypoints),
+            summary["urban_fraction"] * 100,
+            summary["mixed_fraction"] * 100,
+            summary["highway_fraction"] * 100,
+        )
+        from app.services.service_status import record_service_status
+        record_service_status("osrm", "ok", "OSRM route fetched successfully")
         return {
             "distance_km": round(dist_km, 3),
             "duration_s": round(dur_s, 1),
             "avg_speed_kmh": round(speed_kmh, 1),
             "waypoints": waypoints,
+            "segment_speeds_kmh": seg_speeds,
+            **summary,
             "fallback": False,
             "fallback_reason": None,
         }
     except Exception as exc:
         logger.warning("OSRM request failed: %s — using straight-line fallback", exc)
+        from app.services.service_status import record_service_status
+        record_service_status("osrm", "degraded", str(exc))
         return _haversine_fallback(lat1, lon1, lat2, lon2, str(exc))

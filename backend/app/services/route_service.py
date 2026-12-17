@@ -13,13 +13,17 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.services.elevation_service import get_elevation_profile
 from app.services.osrm_service import (
     SEGMENT_LENGTH_M,
     fetch_osrm_route,
-    haversine_m,
+    summarize_speed_profile,
 )
-from app.services.elevation_service import get_elevation_profile
-from app.services.weather_service import SEASON_TEMPS, fetch_temperature
+from app.services.weather_service import (
+    compute_headwind_mps,
+    fetch_temperature,
+    route_bearing_deg,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,12 +74,32 @@ async def get_full_route(
     if elev_result["elevation_fallback"]:
         warnings.append(elev_result["elevation_fallback_reason"])
 
-    # ── 3. Weather (OpenWeatherMap) ───────────────────────────────────────────
+    # ── 3. Weather + wind (OpenWeatherMap) ────────────────────────────────────
     mid_lat = (lat1 + lat2) / 2
     mid_lon = (lon1 + lon2) / 2
     wx = await fetch_temperature(mid_lat, mid_lon, season)
     if wx["fallback"]:
         warnings.append(wx["fallback_reason"])
+
+    bearing_deg = round(route_bearing_deg(lat1, lon1, lat2, lon2), 1)
+    wind_speed_mps = float(wx.get("wind_speed_mps") or 0.0)
+    wind_direction_deg = wx.get("wind_direction_deg")
+    headwind_mps = compute_headwind_mps(wind_speed_mps, wind_direction_deg, bearing_deg)
+
+    grad_segs = elev_result["gradient_segments"]
+    raw_seg_speeds = route_result.get("segment_speeds_kmh") or []
+    if len(raw_seg_speeds) != len(grad_segs):
+        avg_spd = float(route_result["avg_speed_kmh"])
+        seg_speeds = (
+            list(raw_seg_speeds[:len(grad_segs)])
+            + [avg_spd] * max(len(grad_segs) - len(raw_seg_speeds), 0)
+        )
+    else:
+        seg_speeds = list(raw_seg_speeds)
+
+    spd_summary = summarize_speed_profile(
+        seg_speeds, waypoints, float(route_result["avg_speed_kmh"])
+    )
 
     return {
         "distance_km": route_result["distance_km"],
@@ -86,9 +110,18 @@ async def get_full_route(
         "start_elevation_m": elev_result["start_elevation_m"],
         "end_elevation_m": elev_result["end_elevation_m"],
         "temperature_c": wx["temperature_c"],
+        "wind_speed_mps": wind_speed_mps,
+        "wind_direction_deg": wind_direction_deg,
+        "headwind_mps": headwind_mps,
+        "route_bearing_deg": bearing_deg,
         "waypoints": waypoints,
         "profile": elev_result["profile"],
-        "gradient_segments": elev_result["gradient_segments"],
+        "gradient_segments": grad_segs,
+        "segment_speeds_kmh": seg_speeds,
+        "urban_fraction": route_result.get("urban_fraction", spd_summary["urban_fraction"]),
+        "mixed_fraction": route_result.get("mixed_fraction", spd_summary["mixed_fraction"]),
+        "highway_fraction": route_result.get("highway_fraction", spd_summary["highway_fraction"]),
+        "speed_std_kmh": route_result.get("speed_std_kmh", spd_summary["speed_std_kmh"]),
         "fallback_warnings": warnings,
         "route_fallback": route_result["fallback"],
         "elevation_fallback": elev_result["elevation_fallback"],
@@ -105,10 +138,17 @@ async def _cached_route(
 ) -> dict:
     if db is not None:
         from app.services.cache import cache_get, cache_set, make_key
-        key = make_key("osrm", lat1=round(lat1, 3), lon1=round(lon1, 3),
+        key = make_key("osrm_v2", lat1=round(lat1, 3), lon1=round(lon1, 3),
                        lat2=round(lat2, 3), lon2=round(lon2, 3))
         cached = cache_get(db, key)
         if cached is not None:
+            from app.services.service_status import record_service_status
+            record_service_status(
+                "osrm",
+                "degraded" if cached.get("fallback") else "ok",
+                cached.get("fallback_reason") or "Served from route cache",
+                cached=True,
+            )
             return cached
 
     result = await fetch_osrm_route(lat1, lon1, lat2, lon2)
@@ -132,6 +172,13 @@ async def _cached_elevation(
                        n=len(waypoints))
         cached = cache_get(db, key)
         if cached is not None:
+            from app.services.service_status import record_service_status
+            record_service_status(
+                "elevation",
+                "degraded" if cached.get("elevation_fallback") else "ok",
+                cached.get("elevation_fallback_reason") or "Served from elevation cache",
+                cached=True,
+            )
             return cached
 
     result = await get_elevation_profile(waypoints, segment_m=SEGMENT_LENGTH_M)

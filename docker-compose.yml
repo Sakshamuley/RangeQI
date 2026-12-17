@@ -1,0 +1,26 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      OPENWEATHER_API_KEY: "${OPENWEATHER_API_KEY:-}"
+      FRONTEND_ORIGIN: "http://localhost:8080,http://localhost:5173"
+      LOG_LEVEL: "INFO"
+      LOG_FORMAT: "json"
+    volumes:
+      - rangeiq_db:/workspace/backend/data
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  rangeiq_db:

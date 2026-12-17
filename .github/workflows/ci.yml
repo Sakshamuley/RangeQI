@@ -27,14 +27,27 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Run tests
-        run: python -m pytest tests/ -v --tb=short
+      - name: Lint (ruff)
+        run: ruff check app scripts tests
+
+      - name: Type check (mypy)
+        run: mypy app
+
+      - name: Run tests with coverage
+        run: python -m pytest tests/ -v --tb=short --cov=app --cov-report=term-missing --cov-report=xml
         env:
           # All external APIs are mocked in tests; keys are not needed.
           OPENWEATHER_API_KEY: ""
           FRONTEND_ORIGIN: "http://localhost:5173"
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
 
       - name: Upload test results on failure
         if: failure()
@@ -43,9 +56,9 @@ jobs:
           name: pytest-results
           path: backend/.pytest_cache/
 
-  # ── Frontend: vite build ───────────────────────────────────────────────────
+  # ── Frontend: lint, unit tests, e2e & vite build ──────────────────────────
   frontend-build:
-    name: Frontend build (Node 20)
+    name: Frontend lint, tests & build (Node 20)
     runs-on: ubuntu-latest
 
     defaults:
@@ -65,8 +78,20 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests (Vitest)
+        run: npm run test
+
       - name: Build
         run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E tests (Playwright, mocked API)
+        run: npm run test:e2e
 
       - name: Upload dist artifact
         uses: actions/upload-artifact@v4

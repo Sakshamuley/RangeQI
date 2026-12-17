@@ -77,15 +77,17 @@ P = 101325 × (1 − 2.2557×10⁻⁵ × alt_m)^5.2559   [Pa]
 ρ = P / (287.05 × (T_C + 273.15))                [kg/m³]
 ```
 
-Traffic stops per km (assumed for Indian road classes): Urban (< 50 km/h) = 1.5, Mixed (50–90 km/h) = 0.5, Highway (> 90 km/h) = 0.05.
+Traffic stops per km (assumed for Indian road classes): Urban (< 50 km/h) = 1.5, Mixed (50–90 km/h) = 0.5, Highway (> 90 km/h) = 0.05. When OSRM provides per-edge speed annotations, stops, travel time, and aerodynamic drag are integrated per ~500 m road segment using local road-class speed rather than one trip-average speed. Ambient wind (OpenWeatherMap `wind.speed`/`wind.deg` or optional user overrides) is projected onto the route forward bearing (`v_headwind = speed * cos(wind_from_deg - route_bearing_deg)`).
 
 ---
 
 ## Uncertainty Band & ML Methodology
 
-- **Direct Monte Carlo vs ML**: On 16 Autocar India road-test cases (50% city 35 km/h + 50% highway 80 km/h, flat, 28 °C, 2 passengers, AC on), direct Monte Carlo (1,000 draws, seed=42) achieves **MAE = 11.85 Wh/km**, **MAPE = 8.99%**, Spearman ρ = 0.753, and 14/16 (87.5%, Wilson 95% CI [64.0%, 96.5%]) [p10, p90] coverage at mean width 43.4 Wh/km. None of the ML models beats Monte Carlo on road-test error and width, so Monte Carlo is the simplest winning uncertainty method; the ML layer (`ratio` target `r = e_MC / e_0` with `e_0` as a feature, pinball loss, `GroupKFold(4)` by EV, conformal QR at α=0.20 and one-sided α=0.10) serves as the fast vectorised runtime emulator (`R² = 0.9944`, OOF MAE = 2.82 Wh/km on simulated data; road-test MAE = 11.93 Wh/km vs `energy` target MAE = 12.09 Wh/km).
+- **Direct Monte Carlo vs ML**: On 16 Autocar India road-test cases (50% city 35 km/h + 50% highway 80 km/h, flat, 28 °C, 2 passengers, AC on), direct Monte Carlo (1,000 draws, seed=42) achieves **MAE = 11.85 Wh/km**, **MAPE = 8.99%**, Spearman ρ = 0.753, and 14/16 (87.5%, Wilson 95% CI [64.0%, 96.5%]) [p10, p90] coverage at mean width 43.4 Wh/km. None of the ML models beats Monte Carlo on road-test error and width, so Monte Carlo is the simplest winning accuracy method; the vectorised ML layer (`ratio` target `r = e_MC / e_0` with 20 route/wind/EV features + `e_0`, pinball loss, `GroupKFold(4)` by EV, sorted quantiles `p10 <= p50 <= p90`) serves purely as a fast runtime emulator (**34.5 ms vs 1,254 ms** for 1,000-draw MC across 16 EVs = **36.4× speedup**; simulated OOF `R² = 0.9937`, MAE = 2.67 Wh/km; road-test MAE = 12.09 Wh/km, width = 49.3 Wh/km vs `ml_energy` MAE = 12.45 Wh/km and `ml_energy_monotonic` MAE = 12.30 Wh/km).
 - **Band interpretation**: Band reflects assumed parameter uncertainty; coverage on road tests is the real check.
+- **Artifact staleness & runtime fallback**: Trained quantile artifacts in `models/` carry `model_metadata.json` (`version`, `created_at`, `git_commit`, `ev_specs_hash`, `calibrated_params_hash`, `training_row_count`). Server startup only loads artifacts; if missing or stale versus `ev_models_seed.csv` or `calibrated_params.json`, it logs a warning and falls back to the physics simulator with a `±15%` uncertainty band until retrained via `python -m app.cli all`.
 - **Independent source tracking**: `independent_source_url` in `validation_cases.csv` is empty for all 16 Autocar rows (reported by `backend/scripts/check_sources.py`). The Gaadify Tiago EV 24 kWh test is a **calibration-set cross-check, not independent**.
+- **EV catalogue single source of truth**: All EV physics specs, prices, and provenance flags (`spec_source_url`, `price_source_url`, `price_date`, `verified`) live in `backend/data/ev_models_seed.csv` and are loaded via cached `load_ev_specs()` across `seed.py`, `validation.py`, `ml/data_gen.py`, and `ml/train.py`. All 16 EVs currently have `verified=false` pending complete source verification (tracked in `docs/DATA_TODO.md`).
 
 ---
 
@@ -98,7 +100,7 @@ Traffic stops per km (assumed for Indian road classes): Urban (< 50 km/h) = 1.5,
 | `PETROL_KM_PER_L` | 15.0 km/L | Assumed average petrol baseline |
 | `GRID_EMISSION_KG_CO2_PER_KWH` | 0.72 kg CO₂ / kWh | CEA 2022 Indian national grid average |
 | `PETROL_EMISSION_KG_CO2_PER_L` | 2.31 kg CO₂ / L | Standard combustion emission factor |
-| `TIE_MARGIN_KM` | 0.05 km | Threshold for grouping roughly equal EVs |
+| `TIE_MARGIN_REL` | 0.05 (5% of required distance) | Threshold on relative P10 margin M = (R10 - Dr) / Dr for grouping roughly equal EVs |
 
 ---
 
