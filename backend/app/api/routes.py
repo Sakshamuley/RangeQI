@@ -198,7 +198,7 @@ def health_check(db: Session = Depends(get_db)):
       - model_loaded, model_ready, model_version, model_stale vs EV catalogue
       - passive last-known status of OSRM, Open-Elevation, and OpenWeatherMap
     """
-    from app.ml.predict import QuantilePredictor
+    from app.core.ml.predict import QuantilePredictor
     from app.services.recommend_service import _get_predictor
     from app.services.service_status import get_all_service_statuses
 

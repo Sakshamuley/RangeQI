@@ -29,11 +29,11 @@ _BACKEND_DIR = Path(__file__).resolve().parent.parent
 _REPO_ROOT = _BACKEND_DIR.parent
 sys.path.insert(0, str(_BACKEND_DIR))
 
-from app.ml.data_gen import CALIB_ETA_STD, CALIB_P_AUX_STD, _sample_config
-from app.physics_config import PhysicsConfig
-from app.seed import load_ev_specs
-from app.simulator import EVSpecs, simulate_energy_simple
-from app.validation import SCENARIO, _predict_wh_per_km, load_calibrated_config
+from app.core.ev_catalog import load_ev_specs
+from app.core.ml.data_gen import CALIB_ETA_STD, CALIB_P_AUX_STD, _sample_config
+from app.core.physics_config import PhysicsConfig
+from app.core.simulator import EVSpecs, simulate_energy_simple
+from app.core.validation import SCENARIO, _predict_wh_per_km, load_calibrated_config
 
 DEFAULT_OUT_MD = _REPO_ROOT / "docs" / "SENSITIVITY_ANALYSIS.md"
 

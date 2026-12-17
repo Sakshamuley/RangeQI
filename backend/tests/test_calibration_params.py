@@ -153,7 +153,7 @@ class TestCheckOnBound:
     """
 
     def setup_method(self):
-        from app.validation import _check_on_bound
+        from app.core.validation import _check_on_bound
         self._check = _check_on_bound
 
     def test_raises_on_p_aux_lower_bound(self):
@@ -192,11 +192,11 @@ class TestConsumersLoadFromJSON:
         """predict._CALIBRATED_CONFIG should come from load_calibrated_config."""
         import importlib
 
-        import app.ml.predict as predict_mod
-        from app.physics_config import PhysicsConfig
+        import app.core.ml.predict as predict_mod
+        from app.core.physics_config import PhysicsConfig
 
         sentinel = PhysicsConfig(p_aux_kw=99.9, eta_regen=0.42)
-        with patch("app.validation.load_calibrated_config", return_value=sentinel):
+        with patch("app.core.validation.load_calibrated_config", return_value=sentinel):
             # reload triggers _load_calib_config() which calls load_calibrated_config
             importlib.reload(predict_mod)
             assert predict_mod._CALIBRATED_CONFIG.p_aux_kw == pytest.approx(99.9, abs=1e-6)
@@ -206,10 +206,10 @@ class TestConsumersLoadFromJSON:
         import importlib
 
         import app.services.recommend_service as rec_mod
-        from app.physics_config import PhysicsConfig
+        from app.core.physics_config import PhysicsConfig
 
         sentinel = PhysicsConfig(p_aux_kw=88.8, eta_regen=0.33)
-        with patch("app.validation.load_calibrated_config", return_value=sentinel):
+        with patch("app.core.validation.load_calibrated_config", return_value=sentinel):
             importlib.reload(rec_mod)
             assert rec_mod._CALIBRATED_CONFIG.p_aux_kw == pytest.approx(88.8, abs=1e-6)
 
@@ -220,7 +220,7 @@ class TestRoundTrip:
     """load_calibrated_config() must return exact values stored in JSON."""
 
     def test_roundtrip(self):
-        from app.validation import load_calibrated_config, load_calibrated_params
+        from app.core.validation import load_calibrated_config, load_calibrated_params
         params = load_calibrated_params()
         config = load_calibrated_config()
         assert config.p_aux_kw == pytest.approx(params["p_aux_kw"], rel=1e-5)
@@ -228,15 +228,15 @@ class TestRoundTrip:
 
     def test_missing_file_raises(self, tmp_path):
         """load_calibrated_params() raises FileNotFoundError if file is absent."""
-        import app.validation as val_mod
+        from app.core.validation import data as val_data
 
-        orig = val_mod.CALIBRATED_PARAMS_JSON
+        orig = val_data.CALIBRATED_PARAMS_JSON
         try:
-            val_mod.CALIBRATED_PARAMS_JSON = tmp_path / "missing.json"
+            val_data.CALIBRATED_PARAMS_JSON = tmp_path / "missing.json"
             with pytest.raises(FileNotFoundError, match="calibrated_params.json"):
-                val_mod.load_calibrated_params()
+                val_data.load_calibrated_params()
         finally:
-            val_mod.CALIBRATED_PARAMS_JSON = orig
+            val_data.CALIBRATED_PARAMS_JSON = orig
 
 
 # ── 6. Grid profile table ─────────────────────────────────────────────────────
@@ -245,7 +245,7 @@ class TestGridProfile:
     """Grid profile must have GRID_P_AUX_N x GRID_ETA_N entries."""
 
     def test_profile_shape(self):
-        from app.validation import GRID_ETA_N, GRID_P_AUX_N
+        from app.core.validation import GRID_ETA_N, GRID_P_AUX_N
         with open(CALIBRATED_PARAMS_JSON, encoding="utf-8") as fh:
             params = json.load(fh)
         expected = GRID_P_AUX_N * GRID_ETA_N
@@ -272,7 +272,7 @@ class TestGridProfile:
         """data_gen module must load bootstrap std from calibrated_params.json."""
         import importlib
 
-        import app.ml.data_gen as dg_mod
+        import app.core.ml.data_gen as dg_mod
 
         with open(CALIBRATED_PARAMS_JSON, encoding="utf-8") as fh:
             params = json.load(fh)

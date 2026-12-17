@@ -33,16 +33,16 @@ import scipy.stats
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_BACKEND_DIR))
 
-from app.physics_config import PhysicsConfig
-from app.seed import load_ev_specs
-from app.simulator import (
+from app.core.ev_catalog import load_ev_specs
+from app.core.physics_config import PhysicsConfig
+from app.core.simulator import (
     EVSpecs,
     G,
     _stops_per_km,
     air_density_kg_m3,
     hvac_power_kw,
 )
-from app.validation import (
+from app.core.validation import (
     BOUND_TOL_ETA,
     BOUND_TOL_P_AUX,
     CALIBRATION_CASES,

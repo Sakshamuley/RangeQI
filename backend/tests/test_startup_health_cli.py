@@ -23,10 +23,10 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from app.api.routes import router as api_router
+from app.core.simulator import EVSpecs
 from app.database import get_db
 from app.models import Base, EVModel
 from app.seed import seed_ev_models
-from app.simulator import EVSpecs
 
 TINY_EV = EVSpecs(
     battery_capacity_kwh=45.0,
@@ -63,8 +63,8 @@ def client(db):
 
 
 def _train_temp_models(tmp_path):
-    import app.ml.train as train_mod
-    from app.ml.data_gen import generate
+    import app.core.ml.train as train_mod
+    from app.core.ml.data_gen import generate
 
     csv_path = tmp_path / "td.csv"
     generate(n_trips=3, n_mc=4, seed=7, output_path=csv_path)
@@ -143,7 +143,7 @@ class TestArtifactMetadataAndStaleness:
         assert res["model_metadata"]["version"] == meta["version"]
 
     def test_missing_artifacts_use_physics_fallback(self, caplog):
-        import app.ml.predict as pred_mod
+        import app.core.ml.predict as pred_mod
         orig = pred_mod.MODELS_DIR
         pred_mod.MODELS_DIR = Path("/nonexistent/phase3/models")
         try:
@@ -171,7 +171,7 @@ class TestArtifactMetadataAndStaleness:
         meta["ev_specs_hash"] = "0" * 64
         meta_path.write_text(json.dumps(meta), encoding="utf-8")
 
-        import app.ml.predict as pred_mod
+        import app.core.ml.predict as pred_mod
         orig = pred_mod.MODELS_DIR
         pred_mod.MODELS_DIR = models_dir
         try:
@@ -201,7 +201,7 @@ class TestArtifactMetadataAndStaleness:
         meta["calibrated_params_hash"] = "f" * 64
         meta_path.write_text(json.dumps(meta), encoding="utf-8")
 
-        import app.ml.predict as pred_mod
+        import app.core.ml.predict as pred_mod
         orig = pred_mod.MODELS_DIR
         pred_mod.MODELS_DIR = models_dir
         try:
@@ -235,7 +235,7 @@ class TestHealthEndpoint:
         meta["ev_specs_hash"] = "badhash"
         meta_path.write_text(json.dumps(meta), encoding="utf-8")
 
-        import app.ml.predict as pred_mod
+        import app.core.ml.predict as pred_mod
         import app.services.recommend_service as rec_mod
         orig_dir = pred_mod.MODELS_DIR
         orig_pred = rec_mod._predictor

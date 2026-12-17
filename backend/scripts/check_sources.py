@@ -14,7 +14,7 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_ROOT))
 
-from app.validation import VALIDATION_CSV, check_missing_independent_sources
+from app.core.validation import VALIDATION_CSV, check_missing_independent_sources
 
 
 def main() -> None:

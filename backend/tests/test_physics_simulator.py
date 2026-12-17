@@ -20,8 +20,8 @@ Hand-calculation reference (flat road, constant speed, no stops):
 
 from __future__ import annotations
 
-from app.physics_config import DEFAULT_CONFIG, PhysicsConfig
-from app.simulator import (
+from app.core.physics_config import DEFAULT_CONFIG, PhysicsConfig
+from app.core.simulator import (
     EVSpecs,
     SegmentData,
     air_density_kg_m3,

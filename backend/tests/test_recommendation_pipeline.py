@@ -11,6 +11,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from app.core.simulator import SegmentData
 from app.database import get_db
 from app.models import Base, EVModel
 from app.services.recommend_service import (
@@ -21,7 +22,6 @@ from app.services.recommend_service import (
     _evaluate_ev,
     _verdict,
 )
-from app.simulator import SegmentData
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -119,7 +119,7 @@ MOCK_ROUTE_INFO = {
 
 def _mock_ml_pred():
     """Return a fixed ML prediction stub."""
-    from app.ml.predict import QuantilePrediction
+    from app.core.ml.predict import QuantilePrediction
     pred = QuantilePrediction(
         p10_wh_per_km=110.0,   # efficient case (→ longer range)
         p50_wh_per_km=135.0,   # expected

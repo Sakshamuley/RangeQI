@@ -43,7 +43,7 @@ def cmd_generate_data(
     output_path: Path | None = None,
 ) -> Path:
     """Generate Monte Carlo synthetic training dataset."""
-    from app.ml.data_gen import (
+    from app.core.ml.data_gen import (
         N_MC_SAMPLES,
         N_TRIPS_PER_EV,
         OUTPUT_PATH,
@@ -64,7 +64,7 @@ def cmd_generate_data(
 
 def cmd_train(target: str | None = None, data_path: Path | None = None) -> dict:
     """Train quantile ML models, write conformal thresholds + model metadata."""
-    from app.ml.train import train
+    from app.core.ml.train import train
 
     res = train(data_path=data_path, target=target)
     meta = res.get("model_metadata") or {}
@@ -77,7 +77,7 @@ def cmd_train(target: str | None = None, data_path: Path | None = None) -> dict:
 
 def cmd_validate() -> dict:
     """Run calibration, LOO, bootstrap CIs, and MC/ML band coverage."""
-    from app.validation import run_validation
+    from app.core.validation import run_validation
 
     res = run_validation()
     loo = res.get("loo_validation", {})

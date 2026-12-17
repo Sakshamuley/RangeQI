@@ -15,16 +15,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from app.ml.data_gen import (
+from app.core.ml.data_gen import (
     _sample_config,
     _sample_trip,
     generate,
 )
-from app.ml.predict import QuantilePrediction, QuantilePredictor
-from app.ml.train import FEATURE_COLS, _make_model, train
-from app.physics_config import PhysicsConfig
-from app.simulator import EVSpecs
-from app.validation import EV_SPECS
+from app.core.ml.predict import QuantilePrediction, QuantilePredictor
+from app.core.ml.train import FEATURE_COLS, _make_model, train
+from app.core.physics_config import PhysicsConfig
+from app.core.simulator import EVSpecs
+from app.core.validation import EV_SPECS
 
 RNG = np.random.default_rng(99)
 
@@ -259,7 +259,7 @@ class TestTrain:
         models_dir = tmp_path / "models"
 
         # Monkeypatch paths
-        import app.ml.train as train_mod
+        import app.core.ml.train as train_mod
         orig_models = train_mod.MODELS_DIR
         orig_results = train_mod.RESULTS_PATH
         train_mod.MODELS_DIR = models_dir
@@ -281,7 +281,7 @@ class TestTrain:
         csv_path = tmp_path / "td.csv"
         df.to_csv(csv_path, index=False)
 
-        import app.ml.train as train_mod
+        import app.core.ml.train as train_mod
         orig_models = train_mod.MODELS_DIR
         orig_results = train_mod.RESULTS_PATH
         train_mod.MODELS_DIR = tmp_path / "models"
@@ -308,8 +308,8 @@ class TestQuantilePredictor:
         csv_path = tmp_path / "td.csv"
         df.to_csv(csv_path, index=False)
 
-        import app.ml.predict as predict_mod
-        import app.ml.train as train_mod
+        import app.core.ml.predict as predict_mod
+        import app.core.ml.train as train_mod
 
         orig_train_models = train_mod.MODELS_DIR
         orig_pred_models  = predict_mod.MODELS_DIR
@@ -331,7 +331,7 @@ class TestQuantilePredictor:
 
     def test_fallback_when_no_model(self):
         """Predictor without a model file must still return a result."""
-        import app.ml.predict as predict_mod
+        import app.core.ml.predict as predict_mod
         orig = predict_mod.MODELS_DIR
         predict_mod.MODELS_DIR = Path("/nonexistent/path")
         try:
@@ -352,7 +352,7 @@ class TestQuantilePredictor:
         assert len(result.warnings) > 0
 
     def test_fallback_quantile_ordering(self):
-        import app.ml.predict as predict_mod
+        import app.core.ml.predict as predict_mod
         orig = predict_mod.MODELS_DIR
         predict_mod.MODELS_DIR = Path("/nonexistent/path")
         try:
@@ -444,8 +444,8 @@ class TestPhase4RatioAndConformal:
         models_dir = tmp_path / "models_ratio"
         results_path = tmp_path / "br_ratio.json"
 
-        import app.ml.predict as predict_mod
-        import app.ml.train as train_mod
+        import app.core.ml.predict as predict_mod
+        import app.core.ml.train as train_mod
         orig_tm, orig_pm, orig_res = train_mod.MODELS_DIR, predict_mod.MODELS_DIR, train_mod.RESULTS_PATH
         train_mod.MODELS_DIR = models_dir
         predict_mod.MODELS_DIR = models_dir

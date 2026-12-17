@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from app.ml.train import FEATURE_COLS, _monotonic_cst
+from app.core.ml.train import FEATURE_COLS, _monotonic_cst
+from app.core.simulator import EVSpecs, SegmentData, simulate_energy
 from app.models import EVModel
 from app.schemas import RecommendRequest, RouteCoords
 from app.services.osrm_service import (
@@ -27,7 +28,6 @@ from app.services.weather_service import (
     fetch_temperature,
     route_bearing_deg,
 )
-from app.simulator import EVSpecs, SegmentData, simulate_energy
 
 
 class TestSensitivityScript:

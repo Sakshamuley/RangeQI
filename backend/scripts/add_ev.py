@@ -22,9 +22,9 @@ _BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(_BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(_BACKEND_ROOT))
 
+from app.core.validation import VALIDATION_CSV
 from app.database import SessionLocal, init_db
 from app.seed import SEED_CSV, seed_ev_models, validate_row
-from app.validation import VALIDATION_CSV
 from sqlalchemy.orm import Session
 
 

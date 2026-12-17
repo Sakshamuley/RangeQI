@@ -124,11 +124,29 @@ Paired difference vs claimed-range baseline MAE (10,000 bootstrap resamples): **
 
 ---
 
-## Running Tests
+## Architecture, Docker & Quality
+
+- **Core package (`backend/app/core/`)**: Pure physics (`physics_config.py`, `simulator.py`), CSV EV catalogue (`ev_catalog.py`), split validation pipeline (`validation/{data,calibration,metrics,reporting}.py`), and ML pipeline (`ml/{data_gen,train,predict,metadata}.py`) with zero FastAPI/Starlette/SQLAlchemy imports. Compatibility shims remain at `app/simulator.py`, `app/physics_config.py`, `app/validation.py`, and `app/ml/`.
+- **Structured logging**: `LOG_FORMAT=json` (default) emits single-line JSON logs with `request_id`, `method`, `path`, `status_code`, `duration_ms` and sets `X-Request-Id` response headers.
+- **Containers**: `docker compose up --build` builds `backend/Dockerfile` (`:8000`) and `frontend/Dockerfile` (Vite + nginx `:8080`, proxying `/api/`).
+- **Deferred proposals**: [docs/DESIGN_CHARGING_STOPS.md](docs/DESIGN_CHARGING_STOPS.md) outlines charging-stop planning (design only, no code).
+
+---
+
+## Running Checks & Tests
 
 ```bash
 cd backend
-venv\Scripts\pytest.exe tests/ -q
+ruff check app scripts tests
+mypy app
+venv\Scripts\python.exe -m pytest tests/ -q --cov=app --cov-report=term-missing
+```
+
+Optional live-API smoke test (skipped by default):
+
+```bash
+cd backend
+set RUN_LIVE_API_SMOKE=1 && venv\Scripts\python.exe -m pytest tests/test_live_smoke.py -v
 ```
 
 Frontend lint, tests, and build:

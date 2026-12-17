@@ -11,9 +11,9 @@ Verifies physical invariants and exact numerical regression outputs:
 from __future__ import annotations
 
 import pytest
-from app.physics_config import PhysicsConfig
-from app.seed import load_ev_specs
-from app.simulator import EVSpecs, SegmentData, range_km, simulate_energy, simulate_energy_simple
+from app.core.ev_catalog import load_ev_specs
+from app.core.physics_config import PhysicsConfig
+from app.core.simulator import EVSpecs, SegmentData, range_km, simulate_energy, simulate_energy_simple
 
 BASE_CFG = PhysicsConfig(p_aux_kw=0.1, eta_regen=0.127658)
 

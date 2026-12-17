@@ -34,9 +34,11 @@ from typing import Any, Literal
 
 from sqlalchemy.orm import Session
 
-from app.ml.predict import QuantilePredictor
+from app.core.ml.predict import QuantilePredictor
+from app.core.physics_config import PhysicsConfig
+from app.core.simulator import EVSpecs, SegmentData, simulate_energy
+from app.core.simulator import range_km as phys_range_km
 from app.models import EVModel, PredictionScan
-from app.physics_config import PhysicsConfig
 from app.schemas import (
     CarbonComparison,
     DataQualityNote,
@@ -50,8 +52,6 @@ from app.schemas import (
 from app.services.osrm_service import summarize_speed_profile
 from app.services.route_service import get_full_route
 from app.services.weather_service import compute_headwind_mps
-from app.simulator import EVSpecs, SegmentData, simulate_energy
-from app.simulator import range_km as phys_range_km
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ TIE_MARGIN_REL = 0.05
 def _load_calib_config() -> PhysicsConfig:
     """Load calibrated PhysicsConfig from JSON; fall back to defaults with a warning."""
     try:
-        from app.validation import load_calibrated_config  # noqa: PLC0415
+        from app.core.validation import load_calibrated_config  # noqa: PLC0415
         return load_calibrated_config()
     except FileNotFoundError as exc:
         logger.warning(

@@ -14,8 +14,8 @@ Tests cover:
 from __future__ import annotations
 
 import pytest
-from app.physics_config import PhysicsConfig
-from app.validation import (
+from app.core.physics_config import PhysicsConfig
+from app.core.validation import (
     CALIBRATION_CASES,
     EV_SPECS,
     VALIDATION_CSV,
@@ -135,7 +135,7 @@ class TestCalibration:
 
     def test_calibrated_rmse_below_prior_rmse(self):
         """Calibrated params must give lower RMSE on calibration set than the prior."""
-        from app.validation import _rmse
+        from app.core.validation import _rmse
         cases = _load_validation_cases()
         calib = [c for c in cases if c["ev_name"] in CALIBRATION_CASES]
         prior_rmse = _rmse(0.25, 0.65, calib)
@@ -147,7 +147,7 @@ class TestCalibration:
 
     def test_calibrated_params_in_bounds(self):
         """Calibrated params must be in the widened search bounds."""
-        from app.validation import ETA_HI, ETA_LO, P_AUX_HI, P_AUX_LO
+        from app.core.validation import ETA_HI, ETA_LO, P_AUX_HI, P_AUX_LO
         cases = _load_validation_cases()
         calib = [c for c in cases if c["ev_name"] in CALIBRATION_CASES]
         p_aux, eta_regen, _ = _calibrate(calib)
@@ -260,19 +260,23 @@ class TestRunValidation:
 
     def _run(self, tmp_path, monkeypatch):
         """Run validation with a tiny bootstrap (10 resamples) for speed."""
-        import app.validation as val_mod
-        monkeypatch.setattr(val_mod, "VALIDATION_JSON", tmp_path / "v.json")
-        monkeypatch.setattr(val_mod, "CALIBRATED_PARAMS_JSON", tmp_path / "cp.json")
-        monkeypatch.setattr(val_mod, "BOOTSTRAP_N", 10)  # fast for tests
-        return val_mod.run_validation()
+        from app.core.validation import calibration as val_calib
+        from app.core.validation import data as val_data
+        from app.core.validation import reporting as val_rep
+        monkeypatch.setattr(val_data, "VALIDATION_JSON", tmp_path / "v.json")
+        monkeypatch.setattr(val_data, "CALIBRATED_PARAMS_JSON", tmp_path / "cp.json")
+        monkeypatch.setattr(val_calib, "BOOTSTRAP_N", 10)  # fast for tests
+        return val_rep.run_validation()
 
     def test_produces_json_file(self, tmp_path, monkeypatch):
         """run_validation writes validation_results.json."""
-        import app.validation as val_mod
-        monkeypatch.setattr(val_mod, "VALIDATION_JSON", tmp_path / "validation_results.json")
-        monkeypatch.setattr(val_mod, "CALIBRATED_PARAMS_JSON", tmp_path / "cp.json")
-        monkeypatch.setattr(val_mod, "BOOTSTRAP_N", 10)
-        val_mod.run_validation()
+        from app.core.validation import calibration as val_calib
+        from app.core.validation import data as val_data
+        from app.core.validation import reporting as val_rep
+        monkeypatch.setattr(val_data, "VALIDATION_JSON", tmp_path / "validation_results.json")
+        monkeypatch.setattr(val_data, "CALIBRATED_PARAMS_JSON", tmp_path / "cp.json")
+        monkeypatch.setattr(val_calib, "BOOTSTRAP_N", 10)
+        val_rep.run_validation()
         assert (tmp_path / "validation_results.json").exists()
 
     def test_output_has_required_top_level_keys(self, tmp_path, monkeypatch):
