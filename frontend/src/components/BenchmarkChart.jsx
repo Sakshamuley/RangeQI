@@ -1,5 +1,5 @@
 /**
- * BenchmarkChart — lazy-loaded Chart.js Bar chart for BenchmarkPage.
+ * BenchmarkChart — Light-theme Chart.js bar chart for BenchmarkPage.
  */
 import { Bar } from 'react-chartjs-2'
 import {
@@ -17,15 +17,28 @@ ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend)
 const CHART_OPTIONS = {
   responsive: true,
   plugins: {
-    legend: { labels: { color: '#cbd5e1', font: { size: 11 } } },
+    legend: {
+      labels: {
+        color: '#3F5148',
+        font: { size: 12, family: 'Inter, system-ui, sans-serif' },
+      },
+    },
     title: { display: false },
+    tooltip: {
+      backgroundColor: '#10201A',
+      titleColor: '#FFFFFF',
+      bodyColor: '#F6F7F4',
+    },
   },
   scales: {
-    x: { ticks: { color: '#cbd5e1', font: { size: 10 } }, grid: { color: '#1e293b' } },
+    x: {
+      ticks: { color: '#3F5148', font: { size: 11 } },
+      grid: { color: '#DDE3DC' },
+    },
     y: {
-      ticks: { color: '#cbd5e1', font: { size: 10 } },
-      grid: { color: '#1e293b' },
-      title: { display: true, text: 'MAE (Wh/km)', color: '#94a3b8', font: { size: 10 } },
+      ticks: { color: '#3F5148', font: { size: 11 } },
+      grid: { color: '#DDE3DC' },
+      title: { display: true, text: 'MAE (Wh/km)', color: '#3F5148', font: { size: 11 } },
     },
   },
 }
@@ -37,8 +50,8 @@ export default function BenchmarkChart({ labels, values }) {
       {
         label: 'CV MAE (Wh/km) [simulated]',
         data: values.length ? values : [],
-        backgroundColor: ['rgba(99,102,241,0.7)', 'rgba(16,185,129,0.7)', 'rgba(245,158,11,0.7)'],
-        borderRadius: 4,
+        backgroundColor: ['#5A7668', '#0E7A5F', '#E8A33D'],
+        borderRadius: 6,
       },
     ],
   }

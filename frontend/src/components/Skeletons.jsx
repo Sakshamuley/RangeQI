@@ -1,18 +1,44 @@
+/**
+ * Skeletons — Light-theme loading states matching actual card layouts.
+ */
+
 export function ResultsSkeleton() {
   return (
-    <div className="space-y-6 animate-pulse" role="status" aria-live="polite" aria-label="Loading EV suitability results">
+    <div
+      className="space-y-6"
+      role="status"
+      aria-live="polite"
+      aria-label="Checking your route and the weather"
+    >
       <div className="space-y-2">
-        <div className="h-8 w-64 bg-slate-800 rounded-lg" />
-        <div className="h-4 w-80 bg-slate-800/80 rounded" />
+        <p className="font-display text-lg font-semibold text-ink">
+          Checking your route and the weather…
+        </p>
+        <p className="text-sm text-muted">
+          Comparing hills, traffic, and real-world range bands for each EV.
+        </p>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="h-28 bg-slate-800/70 border border-slate-700 rounded-xl p-4" />
-        ))}
-      </div>
+
+      {/* Trip summary chip skeleton */}
+      <div className="h-14 animate-pulse rounded-card border border-line bg-surface" />
+
+      {/* Top verdict cards skeleton */}
       <div className="space-y-4">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="h-44 bg-slate-800/60 border border-slate-700 rounded-xl p-5" />
+          <div
+            key={i}
+            className="space-y-4 rounded-card border border-line bg-surface p-5 animate-pulse"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-2">
+                <div className="h-5 w-48 rounded-chip bg-ground" />
+                <div className="h-4 w-32 rounded-chip bg-ground" />
+              </div>
+              <div className="h-8 w-28 rounded-full bg-accent-tint" />
+            </div>
+            <div className="h-8 w-full rounded-full bg-ground" />
+            <div className="h-20 w-full rounded-control bg-ground" />
+          </div>
         ))}
       </div>
     </div>
@@ -21,10 +47,18 @@ export function ResultsSkeleton() {
 
 export function HistorySkeleton() {
   return (
-    <div className="space-y-4 animate-pulse" role="status" aria-live="polite" aria-label="Loading prediction history">
-      <div className="h-8 w-52 bg-slate-800 rounded-lg" />
+    <div
+      className="space-y-4 animate-pulse"
+      role="status"
+      aria-live="polite"
+      aria-label="Loading your past searches"
+    >
+      <div className="h-8 w-48 rounded-chip bg-line/60" />
       {[0, 1, 2].map((i) => (
-        <div key={i} className="h-24 bg-slate-800/60 border border-slate-700 rounded-xl" />
+        <div
+          key={i}
+          className="h-24 rounded-card border border-line bg-surface"
+        />
       ))}
     </div>
   )
@@ -32,8 +66,11 @@ export function HistorySkeleton() {
 
 export function ChartSkeleton() {
   return (
-    <div className="h-44 bg-slate-900/60 border border-slate-700 rounded-xl animate-pulse flex items-center justify-center text-xs text-slate-400">
-      Loading chart…
+    <div
+      role="status"
+      className="flex h-44 animate-pulse items-center justify-center rounded-card border border-line bg-ground text-sm text-muted"
+    >
+      Loading view…
     </div>
   )
 }

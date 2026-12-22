@@ -1,345 +1,288 @@
 /**
- * ResultsPage — Phase 5
+ * ResultsPage — Verdict-first decision screen for Indian EV buyers.
  *
- * - Shareable via /results/:scanId (fetches via GET /api/v1/scan/:scanId when opened in a fresh tab)
- * - No sessionStorage reliance
- * - Top-3 summary cards
- * - Sort & filter (verdict, max price, search)
- * - Side-by-side compare table for 2–3 EVs
- * - Prominent "Estimated route" label near verdict when upstream fallbacks were used
- * - Plain-language band explanation ("On a bad day about X km...")
- * - Assumption warnings & data_quality per EV
- * - Lazy-loaded RouteMap and EnergyChart components
+ * - Shareable via /results/:scanId (fetches via GET /api/v1/scan/:scanId)
+ * - Trip summary chip (route, distance, round trip, temperature)
+ * - Honest upstream fallback banner ("Estimated route")
+ * - Top 3 verdict cards first, then filters, full list, and side-by-side compare
+ * - Sticky first column on mobile compare table + scroll hint + best-value highlight
+ * - "No car fits your budget" state with one-tap widen budget control
+ * - "Closest option" state when no EV is Comfortable
+ * - WhatsApp / Email / Copy link sharing
  */
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { getScan } from '../api/client'
 import { formatApiError } from '../api/errors'
-import RangeBand from '../components/RangeBand'
-import CarbonCallout from '../components/CarbonCallout'
-import VerdictBadge from '../components/VerdictBadge'
+import SuitabilityCard from '../components/SuitabilityCard'
+import VerdictBadge, { getPlainVerdict } from '../components/VerdictBadge'
 import { ChartSkeleton, ResultsSkeleton } from '../components/Skeletons'
 
-const EnergyChart = lazy(() => import('../components/EnergyChart'))
-const RouteMap    = lazy(() => import('../components/RouteMap'))
+const RouteMap = lazy(() => import('../components/RouteMap'))
 
 const VERDICT_ORDER = { Suitable: 0, Marginal: 1, 'Not suitable': 2 }
 
-const RANK_LABELS = {
-  margin: 'Conservative P10 margin',
-  energy: 'Trip energy (Suitable EVs)',
-  price:  'Ex-showroom price (Suitable EVs)',
-}
-
-const QUALITY_BADGE_STYLES = {
-  high:   'bg-emerald-950/70 border-emerald-600/60 text-emerald-200',
-  medium: 'bg-amber-950/70 border-amber-500/60 text-amber-200',
-  low:    'bg-amber-950/80 border-amber-500/80 text-amber-100',
-}
-
-function WarningBanner({ warnings }) {
-  if (!warnings?.length) return null
+function AlertIcon({ className = 'h-4 w-4' }) {
   return (
-    <div className="bg-amber-950/50 border border-amber-500/50 rounded-lg p-4 text-sm text-amber-100 space-y-1">
-      <p className="font-medium text-amber-200">⚠ Data-quality notices</p>
-      {warnings.map((w, i) => <p key={i} className="text-xs">{w}</p>)}
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className={className}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M10 6.5v4.5m0 3h.01M8.6 3.5 2.4 14.2a1.6 1.6 0 0 0 1.4 2.4h12.4a1.6 1.6 0 0 0 1.4-2.4L11.4 3.5a1.6 1.6 0 0 0-2.8 0Z" />
+    </svg>
+  )
+}
+
+function WarningBanner({ warnings, dataQuality }) {
+  const notices = [...(warnings ?? [])]
+  if (dataQuality?.note && notices.length === 0 && dataQuality.level !== 'high') {
+    notices.push(dataQuality.note)
+  }
+  if (!notices.length) return null
+
+  return (
+    <div
+      role="status"
+      className="space-y-1.5 rounded-card border border-caution bg-caution-tint p-4 text-sm text-caution-text"
+    >
+      <p className="flex items-center gap-2 font-semibold">
+        <AlertIcon className="h-4 w-4 shrink-0" />
+        <span>Some route data is estimated</span>
+      </p>
+      <ul className="space-y-1 pl-6 text-xs list-disc">
+        {notices.map((w, i) => (
+          <li key={i}>{w}</li>
+        ))}
+      </ul>
     </div>
   )
 }
 
-function MetaBar({ data, hasFallbacks }) {
+function TripSummaryChip({ data, originLabel, destLabel, hasFallbacks }) {
+  const routeTitle =
+    originLabel && destLabel
+      ? `${originLabel} → ${destLabel}`
+      : 'Your daily route'
+
   return (
-    <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-300 items-center">
-      <span>🛣 Route: <strong className="text-white">{data.route_distance_km} km</strong></span>
-      {data.round_trip && <span>🔄 Round trip: <strong className="text-white">{data.trip_distance_km} km</strong></span>}
-      <span>🌡 {data.temperature_c}°C</span>
-      <span>⬆ {data.elevation_gain_m} m gain</span>
-      <span>⬇ {data.elevation_loss_m} m loss</span>
-      <span>🎯 Required: <strong className="text-white">{data.required_km} km</strong></span>
-      <span className="text-slate-300">Scan #{data.scan_id}</span>
+    <div className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-surface p-3.5 text-sm md:p-4">
+      <span className="font-display font-semibold text-ink">{routeTitle}</span>
+      <span className="text-line" aria-hidden="true">|</span>
+      <span className="text-ink">
+        <strong>{data.route_distance_km} km</strong> one-way
+      </span>
+      {data.round_trip && (
+        <>
+          <span className="text-line" aria-hidden="true">|</span>
+          <span className="rounded-chip bg-ground px-2 py-0.5 text-xs font-medium text-ink">
+            Round trip ({data.trip_distance_km} km)
+          </span>
+        </>
+      )}
+      {data.temperature_c != null && (
+        <>
+          <span className="text-line" aria-hidden="true">|</span>
+          <span className="text-muted">{data.temperature_c}°C</span>
+        </>
+      )}
+      <span className="text-line" aria-hidden="true">|</span>
+      <span className="text-muted">
+        Need <strong className="text-ink">{data.required_km} km</strong> incl. safety buffer
+      </span>
       {hasFallbacks && (
-        <span className="px-2 py-0.5 rounded-full bg-amber-950/80 border border-amber-500/60 text-amber-200 font-medium">
-          Estimated route (fallbacks used)
+        <span className="ml-auto rounded-full border border-caution bg-caution-tint px-2.5 py-0.5 text-xs font-semibold text-caution-text">
+          Estimated route
         </span>
       )}
     </div>
   )
 }
 
-function TopThreeSummary({ items, hasFallbacks }) {
-  if (!items?.length) return null
-  const top3 = items.slice(0, 3)
+function ShareBar({ data, topPick }) {
+  const [copied, setCopied] = useState(false)
+  const shareUrl = typeof window !== 'undefined' ? window.location.href : ''
+  const summaryText = topPick
+    ? `RangeIQ check (${data.trip_distance_km} km${data.round_trip ? ' round trip' : ''}): ${topPick.model_name} is "${getPlainVerdict(topPick.verdict)}" (about ${topPick.predicted_range.p10} km on a bad day).`
+    : `RangeIQ EV route check (${data.trip_distance_km} km).`
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2500)
+    } catch {
+      setCopied(false)
+    }
+  }
+
   return (
-    <section aria-label="Top 3 EV summary" className="space-y-3">
-      <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-300">
-        Top {top3.length} Summary
-      </h3>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {top3.map((rec, idx) => (
-          <div
-            key={rec.ev_model_id}
-            className="bg-slate-800/70 border border-slate-700 rounded-xl p-4 space-y-2"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <span className="text-xs text-slate-300 font-mono">#{idx + 1}</span>
-                <h4 className="font-semibold text-base text-white">{rec.model_name}</h4>
-              </div>
-              <VerdictBadge verdict={rec.verdict} />
-            </div>
-            {hasFallbacks && (
-              <p className="text-[11px] text-amber-200 font-medium">Estimated route</p>
-            )}
-            <p className="text-xs text-slate-200">
-              On a bad day about <strong>{rec.predicted_range.p10} km</strong> (typical {rec.predicted_range.p50} km)
-            </p>
-            <div className="flex flex-wrap justify-between text-xs text-slate-300 pt-1 border-t border-slate-700/70">
-              <span>P10 margin: {rec.range_margin_km >= 0 ? '+' : ''}{rec.range_margin_km} km</span>
-              <span>{rec.trip_energy_kwh} kWh</span>
-              <span>{rec.ex_showroom_price_lakh != null ? `₹${rec.ex_showroom_price_lakh}L` : 'Price N/A'}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        onClick={handleCopy}
+        className="inline-flex min-h-[44px] items-center justify-center rounded-control border border-line bg-surface px-3.5 text-sm font-medium text-ink transition hover:border-accent hover:bg-accent-tint hover:text-accent-deep"
+      >
+        {copied ? 'Link copied ✓' : 'Copy link'}
+      </button>
+      <a
+        href={`https://wa.me/?text=${encodeURIComponent(`${summaryText} ${shareUrl}`)}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex min-h-[44px] items-center justify-center rounded-control border border-line bg-surface px-3.5 text-sm font-medium text-ink transition hover:border-accent hover:bg-accent-tint hover:text-accent-deep"
+      >
+        WhatsApp
+      </a>
+      <a
+        href={`mailto:?subject=${encodeURIComponent('RangeIQ EV route check')}&body=${encodeURIComponent(`${summaryText}\n\nSee full breakdown: ${shareUrl}`)}`}
+        className="inline-flex min-h-[44px] items-center justify-center rounded-control border border-line bg-surface px-3.5 text-sm font-medium text-ink transition hover:border-accent hover:bg-accent-tint hover:text-accent-deep"
+      >
+        Email
+      </a>
+    </div>
   )
 }
 
-function CompareTable({ selectedItems, onClear }) {
+function CompareTable({ selectedItems, onClear, electricityRate, petrolPrice }) {
   if (selectedItems.length < 2) return null
+
+  const bestBadDay = Math.max(...selectedItems.map((e) => e.predicted_range.p10))
+  const bestTypical = Math.max(...selectedItems.map((e) => e.predicted_range.p50))
+  const pricedItems = selectedItems.filter((e) => e.ex_showroom_price_lakh != null)
+  const lowestPrice = pricedItems.length
+    ? Math.min(...pricedItems.map((e) => e.ex_showroom_price_lakh))
+    : null
+  const lowestEnergy = Math.min(...selectedItems.map((e) => e.trip_energy_kwh))
+
+  const cellHighlight = (isBest) =>
+    isBest ? 'bg-accent-tint/70 font-semibold text-accent-deep' : 'text-ink'
+
   return (
     <section
       aria-label="Side-by-side EV comparison"
-      className="bg-slate-800/80 border border-rangeiq-600/60 rounded-xl p-4 sm:p-5 space-y-3"
+      className="space-y-3 rounded-card border-2 border-accent bg-surface p-4 md:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-base font-semibold text-white">
-          Side-by-Side Compare ({selectedItems.length} EVs)
-        </h3>
+        <div>
+          <h2 className="font-display text-lg font-bold text-ink">
+            Compare ({selectedItems.length} EVs)
+          </h2>
+          <p className="text-xs text-muted md:hidden">
+            Swipe sideways to see all columns →
+          </p>
+        </div>
         <button
           type="button"
           onClick={onClear}
-          className="text-xs px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200"
+          className="inline-flex min-h-[44px] items-center rounded-control border border-line bg-ground px-3.5 text-sm font-medium text-ink transition hover:bg-line/40"
         >
-          Clear comparison
+          Clear compare
         </button>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs text-left">
+      <div className="overflow-x-auto rounded-control border border-line">
+        <table className="w-full min-w-[460px] border-collapse text-left text-sm">
           <thead>
-            <tr className="border-b border-slate-700 text-slate-300">
-              <th className="py-2 pr-4">Metric</th>
+            <tr className="border-b border-line bg-ground">
+              <th className="sticky left-0 z-10 border-r border-line bg-ground px-3 py-3 text-xs font-semibold uppercase tracking-wide text-muted">
+                Detail
+              </th>
               {selectedItems.map((ev) => (
-                <th key={ev.ev_model_id} className="py-2 pr-4 text-white font-semibold">
+                <th key={ev.ev_model_id} className="px-3 py-3 font-display text-sm font-bold text-ink">
                   {ev.model_name}
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800 text-slate-200">
+          <tbody className="divide-y divide-line">
             <tr>
-              <td className="py-2 pr-4 text-slate-300">Verdict</td>
+              <th scope="row" className="sticky left-0 z-10 border-r border-line bg-surface px-3 py-3 text-xs font-medium text-muted">
+                Verdict
+              </th>
               {selectedItems.map((ev) => (
-                <td key={ev.ev_model_id} className="py-2 pr-4">
-                  <VerdictBadge verdict={ev.verdict} />
+                <td key={ev.ev_model_id} className="px-3 py-3">
+                  <VerdictBadge verdict={ev.verdict} size="sm" />
                 </td>
               ))}
             </tr>
             <tr>
-              <td className="py-2 pr-4 text-slate-300">Bad day / Typical / Best (P10 / P50 / P90)</td>
+              <th scope="row" className="sticky left-0 z-10 border-r border-line bg-surface px-3 py-3 text-xs font-medium text-muted">
+                Bad-day range
+              </th>
               {selectedItems.map((ev) => (
-                <td key={ev.ev_model_id} className="py-2 pr-4">
-                  {ev.predicted_range.p10} / {ev.predicted_range.p50} / {ev.predicted_range.p90} km
+                <td
+                  key={ev.ev_model_id}
+                  className={`px-3 py-3 ${cellHighlight(ev.predicted_range.p10 === bestBadDay)}`}
+                >
+                  {ev.predicted_range.p10} km
+                  {ev.predicted_range.p10 === bestBadDay && <span className="ml-1 text-xs">★</span>}
                 </td>
               ))}
             </tr>
             <tr>
-              <td className="py-2 pr-4 text-slate-300">P10 Margin</td>
+              <th scope="row" className="sticky left-0 z-10 border-r border-line bg-surface px-3 py-3 text-xs font-medium text-muted">
+                Typical range
+              </th>
               {selectedItems.map((ev) => (
-                <td key={ev.ev_model_id} className="py-2 pr-4">
-                  {ev.range_margin_km >= 0 ? '+' : ''}{ev.range_margin_km} km ({ev.range_margin_pct}%)
+                <td
+                  key={ev.ev_model_id}
+                  className={`px-3 py-3 ${cellHighlight(ev.predicted_range.p50 === bestTypical)}`}
+                >
+                  {ev.predicted_range.p50} km
                 </td>
               ))}
             </tr>
             <tr>
-              <td className="py-2 pr-4 text-slate-300">Trip Energy</td>
-              {selectedItems.map((ev) => (
-                <td key={ev.ev_model_id} className="py-2 pr-4">{ev.trip_energy_kwh} kWh</td>
-              ))}
+              <th scope="row" className="sticky left-0 z-10 border-r border-line bg-surface px-3 py-3 text-xs font-medium text-muted">
+                Est. price
+              </th>
+              {selectedItems.map((ev) => {
+                const isBest = lowestPrice != null && ev.ex_showroom_price_lakh === lowestPrice
+                return (
+                  <td key={ev.ev_model_id} className={`px-3 py-3 ${cellHighlight(isBest)}`}>
+                    {ev.ex_showroom_price_lakh != null ? `₹${ev.ex_showroom_price_lakh} lakh` : 'Not confirmed'}
+                  </td>
+                )
+              })}
             </tr>
             <tr>
-              <td className="py-2 pr-4 text-slate-300">Ex-showroom Price</td>
+              <th scope="row" className="sticky left-0 z-10 border-r border-line bg-surface px-3 py-3 text-xs font-medium text-muted">
+                Monthly cost (22 trips)
+              </th>
+              {selectedItems.map((ev) => {
+                const isBest = ev.trip_energy_kwh === lowestEnergy
+                const monthly = Math.round(ev.trip_energy_kwh * electricityRate * 22)
+                return (
+                  <td key={ev.ev_model_id} className={`px-3 py-3 ${cellHighlight(isBest)}`}>
+                    ₹{monthly.toLocaleString('en-IN')}
+                  </td>
+                )
+              })}
+            </tr>
+            <tr>
+              <th scope="row" className="sticky left-0 z-10 border-r border-line bg-surface px-3 py-3 text-xs font-medium text-muted">
+                Lab claim
+              </th>
               {selectedItems.map((ev) => (
-                <td key={ev.ev_model_id} className="py-2 pr-4">
-                  {ev.ex_showroom_price_lakh != null ? `₹${ev.ex_showroom_price_lakh}L` : 'Unpublished'}
+                <td key={ev.ev_model_id} className="px-3 py-3 text-muted">
+                  {ev.claimed_range_km} km
                 </td>
               ))}
             </tr>
             <tr>
-              <td className="py-2 pr-4 text-slate-300">Claimed Range</td>
+              <th scope="row" className="sticky left-0 z-10 border-r border-line bg-surface px-3 py-3 text-xs font-medium text-muted">
+                Spec certainty
+              </th>
               {selectedItems.map((ev) => (
-                <td key={ev.ev_model_id} className="py-2 pr-4">
-                  {ev.claimed_range_km} km ({ev.claimed_cycle})
-                </td>
-              ))}
-            </tr>
-            <tr>
-              <td className="py-2 pr-4 text-slate-300">Spec Confidence</td>
-              {selectedItems.map((ev) => (
-                <td key={ev.ev_model_id} className="py-2 pr-4 capitalize">
-                  {ev.data_quality?.level ?? '—'}
+                <td key={ev.ev_model_id} className="px-3 py-3 text-xs capitalize text-ink">
+                  {ev.data_quality?.level === 'high' ? 'Checked' : 'Some assumed'}
                 </td>
               ))}
             </tr>
           </tbody>
         </table>
       </div>
+      <p className="text-xs text-muted">
+        Monthly cost assumes ₹{electricityRate}/unit electricity (petrol comparison uses ₹{petrolPrice}/L).
+        Highlighted cells mark the strongest option in each row.
+      </p>
     </section>
-  )
-}
-
-function EVCard({
-  rec,
-  required_km,
-  showTieBadge,
-  hasFallbacks,
-  isSelected,
-  disableCompare,
-  onToggleCompare,
-}) {
-  const [expanded, setExpanded] = useState(false)
-
-  const marginColor = rec.verdict === 'Suitable'
-    ? 'text-emerald-300'
-    : rec.verdict === 'Marginal'
-    ? 'text-amber-300'
-    : 'text-red-300'
-
-  return (
-    <div className="bg-slate-800/60 border border-slate-700 rounded-xl overflow-hidden">
-      <div className="p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="font-semibold text-lg text-white">{rec.model_name}</h3>
-              {rec.variant && <span className="text-xs bg-slate-700 rounded px-2 py-0.5 text-slate-200">{rec.variant}</span>}
-              <span className="text-xs bg-slate-700 rounded px-2 py-0.5 text-slate-200 capitalize">{rec.body_type}</span>
-              {rec.verified && (
-                <span className="text-xs bg-emerald-950/70 border border-emerald-600/60 rounded px-2 py-0.5 text-emerald-200">
-                  Verified specs
-                </span>
-              )}
-              {showTieBadge && (
-                <span className="text-xs bg-indigo-950/80 border border-indigo-600/60 rounded px-2 py-0.5 text-indigo-200">
-                  Roughly equal · Group #{rec.tie_group + 1}
-                </span>
-              )}
-              {rec.is_closest && (
-                <span className="text-xs bg-amber-950/80 border border-amber-500/60 rounded px-2 py-0.5 text-amber-200">
-                  Closest option
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-300 mt-1">
-              {rec.claimed_range_km} km claimed ({rec.claimed_cycle})
-              {rec.ex_showroom_price_lakh != null
-                ? ` · ₹${rec.ex_showroom_price_lakh}L${rec.price_date ? ` (${rec.price_date})` : ''}`
-                : rec.price_assumed
-                ? ' · price unpublished'
-                : ''}
-            </p>
-          </div>
-
-          <div className="flex flex-col items-end gap-1.5">
-            <div className="flex items-center gap-2 flex-wrap justify-end">
-              {hasFallbacks && (
-                <span className="text-xs px-2 py-0.5 rounded-full bg-amber-950/80 border border-amber-500/60 text-amber-200 font-medium">
-                  Estimated route
-                </span>
-              )}
-              <VerdictBadge verdict={rec.verdict} />
-            </div>
-            {rec.data_quality && (
-              <span className={`text-[11px] px-2 py-0.5 rounded border ${QUALITY_BADGE_STYLES[rec.data_quality.level] || QUALITY_BADGE_STYLES.medium}`}>
-                Spec confidence: {rec.data_quality.level}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Plain-language band explanation */}
-        <p className="text-sm text-slate-200 bg-slate-900/60 border border-slate-700/80 rounded-lg px-3 py-2 mb-4">
-          On a bad day about <strong>{rec.predicted_range.p10} km</strong>; typical day about{' '}
-          <strong>{rec.predicted_range.p50} km</strong>; best case about{' '}
-          <strong>{rec.predicted_range.p90} km</strong>.
-        </p>
-
-        <RangeBand
-          claimed={rec.claimed_range_km}
-          predicted={rec.predicted_range}
-          required={required_km}
-        />
-
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-300">
-          <div className="flex flex-wrap gap-x-5 gap-y-1">
-            <span className={marginColor} title="M = (R10 - Dr) / Dr">
-              P10 margin: {rec.range_margin_km >= 0 ? '+' : ''}{rec.range_margin_km} km ({rec.range_margin_pct >= 0 ? '+' : ''}{rec.range_margin_pct}%)
-            </span>
-            {rec.p50_margin_km != null && (
-              <span>
-                P50 margin: {rec.p50_margin_km >= 0 ? '+' : ''}{rec.p50_margin_km} km
-                {rec.p50_margin_pct != null ? ` (${rec.p50_margin_pct >= 0 ? '+' : ''}${rec.p50_margin_pct}%)` : ''}
-              </span>
-            )}
-            <span>Trip energy: {rec.trip_energy_kwh} kWh</span>
-            <span>Est. cost: ₹{rec.trip_cost_inr} <span className="text-slate-400">(illustrative)</span></span>
-          </div>
-
-          <button
-            type="button"
-            disabled={disableCompare && !isSelected}
-            onClick={() => onToggleCompare(rec.ev_model_id)}
-            aria-pressed={isSelected}
-            className={`px-2.5 py-1 rounded border text-xs transition ${
-              isSelected
-                ? 'bg-rangeiq-600 border-rangeiq-500 text-white font-medium'
-                : 'bg-slate-900 border-slate-600 text-slate-200 hover:bg-slate-700 disabled:opacity-40'
-            }`}
-          >
-            {isSelected ? '✓ In compare' : '+ Compare'}
-          </button>
-        </div>
-
-        {rec.data_quality?.note && (
-          <p className="mt-2 text-xs text-slate-300">{rec.data_quality.note}</p>
-        )}
-
-        {rec.warnings?.length > 0 && (
-          <div className="mt-2 text-xs text-amber-200 space-y-0.5">
-            {rec.warnings.map((w, i) => <p key={i}>⚠ {w}</p>)}
-          </div>
-        )}
-      </div>
-
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
-        className="w-full px-5 py-2.5 text-xs text-slate-300 hover:text-white border-t border-slate-700 text-left hover:bg-slate-700/30 transition"
-      >
-        {expanded ? '▲ Hide energy breakdown & CO₂' : '▼ Show energy breakdown & CO₂'}
-      </button>
-
-      {expanded && (
-        <div className="p-4 sm:p-5 border-t border-slate-700 grid md:grid-cols-2 gap-4">
-          <Suspense fallback={<ChartSkeleton />}>
-            <EnergyChart breakdown={rec.energy_breakdown} />
-          </Suspense>
-          <CarbonCallout carbon={rec.carbon} />
-        </div>
-      )}
-    </div>
   )
 }
 
@@ -347,18 +290,25 @@ export default function ResultsPage() {
   const { scanId } = useParams()
   const location = useLocation()
   const navResult = location.state?.result
+  const originLabel = location.state?.originLabel
+  const destLabel = location.state?.destLabel
+  const homeCharging = location.state?.homeCharging ?? true
   const navMatched = Boolean(navResult && (!scanId || String(navResult.scan_id) === String(scanId)))
 
   const [fetchedData, setFetchedData] = useState(null)
   const [loading, setLoading] = useState(Boolean(scanId && !navMatched))
-  const [error, setError]     = useState('')
+  const [error, setError] = useState('')
 
-  // Controls
+  // Editable cost assumptions (shared across all cards & compare view)
+  const [electricityRate, setElectricityRate] = useState(8)
+  const [petrolPrice, setPetrolPrice] = useState(105)
+
+  // Filters & compare
   const [verdictFilter, setVerdictFilter] = useState('All')
-  const [maxPrice, setMaxPrice]           = useState('')
-  const [searchQuery, setSearchQuery]     = useState('')
-  const [sortBy, setSortBy]               = useState('default')
-  const [compareIds, setCompareIds]       = useState([])
+  const [maxPrice, setMaxPrice] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [sortBy, setSortBy] = useState('default')
+  const [compareIds, setCompareIds] = useState([])
 
   useEffect(() => {
     if (navMatched || !scanId) return undefined
@@ -386,7 +336,7 @@ export default function ResultsPage() {
       })
       .catch((err) => {
         if (!active) return
-        setError(formatApiError(err, 'Could not load saved scan.'))
+        setError(formatApiError(err, 'Could not load these saved results.'))
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -401,7 +351,9 @@ export default function ResultsPage() {
   const filteredAndSorted = useMemo(() => {
     let list = recommendations.filter((r) => {
       if (verdictFilter !== 'All' && r.verdict !== verdictFilter) return false
-      if (searchQuery.trim() && !r.model_name.toLowerCase().includes(searchQuery.trim().toLowerCase())) return false
+      if (searchQuery.trim() && !r.model_name.toLowerCase().includes(searchQuery.trim().toLowerCase())) {
+        return false
+      }
       if (maxPrice !== '') {
         const cap = parseFloat(maxPrice)
         if (!Number.isNaN(cap)) {
@@ -412,33 +364,41 @@ export default function ResultsPage() {
     })
 
     if (sortBy === 'margin') {
-      list = [...list].sort((a, b) => (VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict]) || (b.range_margin_km - a.range_margin_km))
+      list = [...list].sort(
+        (a, b) => VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] || b.range_margin_km - a.range_margin_km
+      )
     } else if (sortBy === 'energy') {
-      list = [...list].sort((a, b) => (VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict]) || (a.trip_energy_kwh - b.trip_energy_kwh))
+      list = [...list].sort(
+        (a, b) => VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] || a.trip_energy_kwh - b.trip_energy_kwh
+      )
     } else if (sortBy === 'price') {
       list = [...list].sort((a, b) => {
         const t = VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict]
         if (t !== 0) return t
-        const pa = a.ex_showroom_price_lakh ?? Number.POSITIVE_INFINITY
-        const pb = b.ex_showroom_price_lakh ?? Number.POSITIVE_INFINITY
-        return pa - pb
+        return (a.ex_showroom_price_lakh ?? Infinity) - (b.ex_showroom_price_lakh ?? Infinity)
       })
     }
     return list
   }, [recommendations, verdictFilter, searchQuery, maxPrice, sortBy])
 
-  if (isLoading) {
-    return <ResultsSkeleton />
-  }
+  if (isLoading) return <ResultsSkeleton />
 
   if (error) {
     return (
-      <div className="max-w-xl mx-auto py-12 space-y-4">
-        <div role="alert" aria-live="assertive" className="bg-red-950/60 border border-red-500/60 rounded-xl p-5 text-red-200 text-sm">
-          {error}
+      <div className="mx-auto max-w-lg space-y-4 py-10">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="flex items-start gap-2.5 rounded-card border border-danger bg-danger-tint p-5 text-sm font-medium text-danger-text"
+        >
+          <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
+          <span>{error}</span>
         </div>
-        <Link to="/" className="inline-block text-sm text-rangeiq-100 hover:underline">
-          ← Start a new search
+        <Link
+          to="/"
+          className="inline-flex min-h-[44px] items-center rounded-control bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-deep"
+        >
+          Start a new route check
         </Link>
       </div>
     )
@@ -446,17 +406,24 @@ export default function ResultsPage() {
 
   if (!data) {
     return (
-      <div className="text-center py-16 space-y-3">
-        <p className="text-slate-300">No results selected. Run a route search to get a shareable results link.</p>
-        <Link to="/" className="inline-block text-rangeiq-100 hover:underline">← Start a new search</Link>
-      </div>
+      <section className="mx-auto max-w-md rounded-modal border border-line bg-surface p-8 text-center">
+        <h1 className="font-display text-2xl font-bold text-ink">No route checked yet</h1>
+        <p className="mt-2 text-sm text-muted">
+          Enter your daily route to see which EVs can comfortably make the trip.
+        </p>
+        <Link
+          to="/"
+          className="mt-6 inline-flex min-h-[44px] items-center justify-center rounded-control bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-deep"
+        >
+          Plan my route
+        </Link>
+      </section>
     )
   }
 
   const {
     fallback_warnings = [],
     data_quality,
-    rank_by = 'margin',
     feasible_count = 0,
     marginal_count = 0,
     required_km,
@@ -481,201 +448,267 @@ export default function ResultsPage() {
       return [...prev, evId]
     })
   }
-  const compareItems = recommendations.filter((r) => compareIds.includes(r.ev_model_id))
 
-  const suitable    = filteredAndSorted.filter((r) => r.verdict === 'Suitable')
-  const marginal    = filteredAndSorted.filter((r) => r.verdict === 'Marginal')
-  const notSuitable = filteredAndSorted.filter((r) => r.verdict === 'Not suitable')
+  const handleRatesChange = ({ electricity, petrol }) => {
+    if (electricity != null) setElectricityRate(electricity)
+    if (petrol != null) setPetrolPrice(petrol)
+  }
+
+  const compareItems = recommendations.filter((r) => compareIds.includes(r.ev_model_id))
+  const top3 = recommendations.slice(0, 3)
+  const restItems = filteredAndSorted
+
+  const renderCard = (r, rank) => (
+    <SuitabilityCard
+      key={r.ev_model_id}
+      rec={r}
+      rank={rank}
+      required_km={required_km}
+      homeCharging={homeCharging}
+      showTieBadge={hasTieBadge(r)}
+      hasFallbacks={hasFallbacks}
+      isSelected={compareIds.includes(r.ev_model_id)}
+      disableCompare={compareIds.length >= 3}
+      onToggleCompare={toggleCompare}
+      electricityRate={electricityRate}
+      petrolPrice={petrolPrice}
+      onChangeRates={handleRatesChange}
+    />
+  )
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-6 md:space-y-8">
       {/* Page header */}
-      <div className="flex flex-wrap justify-between items-start gap-4">
-        <div>
-          <h2 className="text-2xl sm:text-3xl font-bold text-white">EV Suitability Results</h2>
-          <p className="text-slate-300 text-sm mt-1">
-            {feasible_count} suitable, {marginal_count} marginal of {recommendations.length} EV{recommendations.length !== 1 ? 's' : ''} evaluated
-            {' · '}Ranked by: <strong className="text-white">{RANK_LABELS[rank_by] || rank_by}</strong>
+      <header className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-ink md:text-3xl">
+              Your route verdict
+            </h1>
+            <p className="mt-1 text-sm text-muted md:text-base">
+              <strong className="text-accent-deep">{feasible_count} comfortable</strong>
+              {' · '}
+              <strong className="text-caution-text">{marginal_count} tight</strong>
+              {' · '}
+              {recommendations.length} EV{recommendations.length !== 1 ? 's' : ''} checked
+            </p>
+          </div>
+          <Link
+            to="/"
+            className="inline-flex min-h-[44px] items-center rounded-control border border-line bg-surface px-4 text-sm font-medium text-ink transition hover:border-accent hover:bg-accent-tint hover:text-accent-deep"
+          >
+            ← Change route
+          </Link>
+        </div>
+
+        <TripSummaryChip
+          data={data}
+          originLabel={originLabel}
+          destLabel={destLabel}
+          hasFallbacks={hasFallbacks}
+        />
+
+        <ShareBar data={data} topPick={top3[0]} />
+      </header>
+
+      {/* Honest warnings */}
+      <WarningBanner warnings={fallback_warnings} dataQuality={data_quality} />
+
+      {/* No EV comfortably fits state */}
+      {feasible_count === 0 && recommendations.length > 0 && (
+        <div className="flex items-start gap-2.5 rounded-card border border-caution bg-caution-tint p-4 text-sm text-caution-text">
+          <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
+          <p>
+            <strong>No EV fits comfortably on a bad day</strong> for {required_km} km.
+            The closest options are marked below — you may need a planned fast charge on this route.
           </p>
         </div>
-        <Link to="/" className="text-sm text-rangeiq-100 hover:underline">← New search</Link>
-      </div>
-
-      <MetaBar data={data} hasFallbacks={hasFallbacks} />
-
-      {data_quality && (
-        <div className={`rounded-lg px-4 py-3 border text-xs ${QUALITY_BADGE_STYLES[data_quality.level] || QUALITY_BADGE_STYLES.medium}`}>
-          <strong className="uppercase tracking-wide mr-2">Route data confidence: {data_quality.level}</strong>
-          <span>{data_quality.note}</span>
-        </div>
       )}
 
-      <WarningBanner warnings={fallback_warnings} />
-
-      {feasible_count === 0 && recommendations.length > 0 && (
-        <div className="bg-amber-950/40 border border-amber-500/60 rounded-lg px-4 py-3 text-xs text-amber-100">
-          No EV is <strong>Suitable</strong> for this trip (worst-case P10 range &lt; {required_km} km).
-          The three closest options by range margin are marked below.
-        </div>
+      {/* No car fits your budget (empty recommendations) */}
+      {recommendations.length === 0 && (
+        <section className="rounded-modal border border-line bg-surface p-6 text-center md:p-8">
+          <h2 className="font-display text-xl font-bold text-ink">
+            No EVs fit your budget filter
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-muted">
+            Your budget or body-type filter excluded every EV we track (note: EVs without confirmed prices are also excluded when a price filter is set).
+          </p>
+          <Link
+            to="/"
+            className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-control bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-deep"
+          >
+            Widen your budget
+          </Link>
+        </section>
       )}
 
-      {/* Top 3 Summary */}
-      <TopThreeSummary items={recommendations} hasFallbacks={hasFallbacks} />
+      {/* Top 3 verdict cards first */}
+      {top3.length > 0 && (
+        <section aria-label="Top picks" className="space-y-4">
+          <h2 className="font-display text-lg font-bold text-ink md:text-xl">
+            Top {top3.length} {top3.length === 1 ? 'pick' : 'picks'} for your route
+          </h2>
+          <div className="grid grid-cols-1 gap-4">
+            {top3.map((rec, idx) => renderCard(rec, idx + 1))}
+          </div>
+        </section>
+      )}
 
-      {/* Lazy-loaded route map & elevation */}
+      {/* Route map reassurance */}
       {(waypoints.length > 0 || route_profile.length > 0) && (
         <Suspense fallback={<ChartSkeleton />}>
-          <RouteMap waypoints={waypoints} profile={route_profile} />
+          <RouteMap
+            waypoints={waypoints}
+            profile={route_profile}
+            isEstimated={hasFallbacks}
+          />
         </Suspense>
       )}
 
       {/* Side-by-side compare */}
-      <CompareTable selectedItems={compareItems} onClear={() => setCompareIds([])} />
+      <CompareTable
+        selectedItems={compareItems}
+        onClear={() => setCompareIds([])}
+        electricityRate={electricityRate}
+        petrolPrice={petrolPrice}
+      />
 
-      {/* Filter & Sort toolbar */}
-      <section aria-label="Filter and sort results" className="bg-slate-800/60 border border-slate-700 rounded-xl p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-          <div>
-            <label htmlFor="filter-verdict" className="block text-slate-300 mb-1">Verdict filter</label>
-            <select
-              id="filter-verdict"
-              value={verdictFilter}
-              onChange={(e) => setVerdictFilter(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-600 rounded-lg px-2.5 py-2 text-slate-100"
-            >
-              <option value="All">All verdicts</option>
-              <option value="Suitable">Suitable</option>
-              <option value="Marginal">Marginal</option>
-              <option value="Not suitable">Not suitable</option>
-            </select>
+      {/* Filter & sort bar */}
+      {recommendations.length > 0 && (
+        <section
+          aria-label="Filter and sort EVs"
+          className="space-y-3 rounded-card border border-line bg-surface p-4"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label htmlFor="filter-verdict" className="mb-1 block text-xs font-medium text-muted">
+                Show verdict
+              </label>
+              <select
+                id="filter-verdict"
+                value={verdictFilter}
+                onChange={(e) => setVerdictFilter(e.target.value)}
+                className="min-h-[44px] w-full rounded-control border border-line bg-surface px-3 text-sm text-ink focus:border-accent"
+              >
+                <option value="All">All EVs</option>
+                <option value="Suitable">Comfortable</option>
+                <option value="Marginal">Tight</option>
+                <option value="Not suitable">Won&apos;t make it</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="filter-search" className="mb-1 block text-xs font-medium text-muted">
+                Search car name
+              </label>
+              <input
+                id="filter-search"
+                type="text"
+                placeholder="e.g. Nexon"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="min-h-[44px] w-full rounded-control border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted/70 focus:border-accent"
+              />
+            </div>
+            <div>
+              <label htmlFor="filter-max-price" className="mb-1 block text-xs font-medium text-muted">
+                Max price (₹ lakh)
+              </label>
+              <input
+                id="filter-max-price"
+                type="number"
+                inputMode="decimal"
+                min={0}
+                step={1}
+                placeholder="Any"
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                className="min-h-[44px] w-full rounded-control border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted/70 focus:border-accent"
+              />
+            </div>
+            <div>
+              <label htmlFor="sort-results" className="mb-1 block text-xs font-medium text-muted">
+                Sort by
+              </label>
+              <select
+                id="sort-results"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="min-h-[44px] w-full rounded-control border border-line bg-surface px-3 text-sm text-ink focus:border-accent"
+              >
+                <option value="default">Best match</option>
+                <option value="margin">Safest range cushion</option>
+                <option value="energy">Lowest energy use</option>
+                <option value="price">Lowest price</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label htmlFor="filter-search" className="block text-slate-300 mb-1">Search model</label>
-            <input
-              id="filter-search"
-              type="text"
-              placeholder="e.g. Nexon"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-600 rounded-lg px-2.5 py-2 text-slate-100 placeholder:text-slate-400"
-            />
-          </div>
-          <div>
-            <label htmlFor="filter-max-price" className="block text-slate-300 mb-1">Max price (₹ lakh)</label>
-            <input
-              id="filter-max-price"
-              type="number"
-              min={0}
-              step={1}
-              placeholder="Any"
-              value={maxPrice}
-              onChange={(e) => setMaxPrice(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-600 rounded-lg px-2.5 py-2 text-slate-100"
-            />
-          </div>
-          <div>
-            <label htmlFor="sort-results" className="block text-slate-300 mb-1">Sort order</label>
-            <select
-              id="sort-results"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-600 rounded-lg px-2.5 py-2 text-slate-100"
-            >
-              <option value="default">Backend ranking</option>
-              <option value="margin">P10 margin (high → low)</option>
-              <option value="energy">Trip energy (low → high)</option>
-              <option value="price">Price (low → high)</option>
-            </select>
-          </div>
-        </div>
-        {compareIds.length === 1 && (
-          <p className="text-xs text-slate-300 mt-2">
-            Select 1–2 more EVs to compare side by side.
-          </p>
-        )}
-      </section>
 
-      {/* ML disclosure */}
-      <div className="bg-slate-900/70 border border-slate-700 rounded-lg px-4 py-3 text-xs text-slate-300">
-        <strong className="text-white">How range bands are computed:</strong>{' '}
-        The ML layer is a fast emulator and uncertainty estimator of the physics model, trained
-        on simulated data. P10 = conservative (bad day), P50 = expected median, P90 = optimistic.
-        Accuracy against reality is judged only by road-test metrics — see the{' '}
-        <Link to="/about" className="text-rangeiq-100 hover:underline">Methodology</Link> page.
-      </div>
-
-      {/* Verdict groups */}
-      {suitable.length > 0 && (
-        <section className="space-y-4">
-          <h3 className="text-lg font-semibold text-emerald-300">✓ Suitable ({suitable.length})</h3>
-          {suitable.map((r) => (
-            <EVCard
-              key={r.ev_model_id}
-              rec={r}
-              required_km={required_km}
-              showTieBadge={hasTieBadge(r)}
-              hasFallbacks={hasFallbacks}
-              isSelected={compareIds.includes(r.ev_model_id)}
-              disableCompare={compareIds.length >= 3}
-              onToggleCompare={toggleCompare}
-            />
-          ))}
+          {compareIds.length === 1 && (
+            <p className="text-xs font-medium text-accent-deep">
+              Pick 1 or 2 more EVs to compare side by side.
+            </p>
+          )}
         </section>
       )}
 
-      {marginal.length > 0 && (
-        <section className="space-y-4">
-          <h3 className="text-lg font-semibold text-amber-300">⚡ Marginal ({marginal.length})</h3>
-          <p className="text-xs text-slate-300">
-            Expected range covers the trip, but worst-case estimate does not.
-          </p>
-          {marginal.map((r) => (
-            <EVCard
-              key={r.ev_model_id}
-              rec={r}
-              required_km={required_km}
-              showTieBadge={hasTieBadge(r)}
-              hasFallbacks={hasFallbacks}
-              isSelected={compareIds.includes(r.ev_model_id)}
-              disableCompare={compareIds.length >= 3}
-              onToggleCompare={toggleCompare}
-            />
-          ))}
+      {/* Full filtered list */}
+      {recommendations.length > 0 && (
+        <section aria-label="All EVs checked" className="space-y-4">
+          <h2 className="font-display text-lg font-bold text-ink">
+            All EVs ({restItems.length})
+          </h2>
+
+          {restItems.length === 0 ? (
+            <div className="space-y-3 rounded-card border border-line bg-surface p-6 text-center">
+              <p className="text-sm text-muted">
+                No EVs match your current filters (max price or search term).
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {maxPrice !== '' && (
+                  <button
+                    type="button"
+                    onClick={() => setMaxPrice(String((parseFloat(maxPrice) || 10) + 5))}
+                    className="inline-flex min-h-[44px] items-center rounded-control bg-accent px-4 text-sm font-semibold text-white hover:bg-accent-deep"
+                  >
+                    Widen budget by ₹5 lakh
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerdictFilter('All')
+                    setMaxPrice('')
+                    setSearchQuery('')
+                  }}
+                  className="inline-flex min-h-[44px] items-center rounded-control border border-line bg-ground px-4 text-sm font-medium text-ink hover:bg-line/40"
+                >
+                  Clear filters
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {restItems.map((rec, idx) => renderCard(rec, idx + 1))}
+            </div>
+          )}
         </section>
       )}
 
-      {notSuitable.length > 0 && (
-        <section className="space-y-4">
-          <h3 className="text-lg font-semibold text-red-300">✗ Not suitable ({notSuitable.length})</h3>
-          <p className="text-xs text-slate-300">
-            Median range estimate does not cover the required distance.
-          </p>
-          {notSuitable.map((r) => (
-            <EVCard
-              key={r.ev_model_id}
-              rec={r}
-              required_km={required_km}
-              showTieBadge={hasTieBadge(r)}
-              hasFallbacks={hasFallbacks}
-              isSelected={compareIds.includes(r.ev_model_id)}
-              disableCompare={compareIds.length >= 3}
-              onToggleCompare={toggleCompare}
-            />
-          ))}
-        </section>
-      )}
-
-      {filteredAndSorted.length === 0 && (
-        <div className="text-center py-8 text-slate-300 text-sm">
-          <p>No EVs match the current filters.</p>
-        </div>
-      )}
-
-      <div className="bg-slate-800/40 rounded-lg p-4 text-xs text-slate-300 space-y-1">
-        <p>Range shown as P10–P90 uncertainty band (bad day → best case). P50 is the median estimate.</p>
-        <p>Manufacturer claimed range shown for contrast — real-world is typically lower.</p>
-        <p>Cost and CO₂ figures are illustrative. Electricity: ₹8/kWh (assumed). Grid: 0.72 kg CO₂/kWh (CEA 2022).</p>
-      </div>
+      {/* Honest footer disclaimer */}
+      <footer className="space-y-1 rounded-card border border-line bg-surface p-4 text-xs leading-relaxed text-muted">
+        <p>
+          Range bands show bad-day to best-day estimates using our road model calibrated on 16 journalist road tests.
+          See{' '}
+          <Link to="/about#accuracy" className="font-medium text-accent-deep underline underline-offset-2">
+            Our accuracy
+          </Link>{' '}
+          for how often real drives fall inside the band and known limitations.
+        </p>
+        <p>
+          Monthly costs assume 22 trips, ₹{electricityRate}/unit home electricity, and ₹{petrolPrice}/L petrol (editable inside &ldquo;See details&rdquo; on any card).
+        </p>
+      </footer>
     </div>
   )
 }
