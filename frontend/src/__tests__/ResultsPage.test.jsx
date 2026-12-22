@@ -132,18 +132,18 @@ describe('ResultsPage', () => {
       </MemoryRouter>
     )
 
-    expect(await screen.findByText(/EV Suitability Results/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Your route verdict/i)).toBeInTheDocument()
     expect(client.getScan).toHaveBeenCalledWith('42')
 
-    // Top 3 summary + verdict badges + Estimated route fallback marker
-    expect(screen.getByText(/Top 2 Summary/i)).toBeInTheDocument()
-    expect(screen.getAllByText(/✓ Suitable/i).length).toBeGreaterThanOrEqual(2)
-    expect(screen.getAllByText(/⚡ Marginal/i).length).toBeGreaterThanOrEqual(2)
+    // Top picks + plain-language verdict badges + Estimated route fallback marker
+    expect(screen.getByText(/Top 2 picks/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Comfortable/i).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText(/Tight/i).length).toBeGreaterThanOrEqual(2)
     expect(screen.getAllByText(/Estimated route/i).length).toBeGreaterThanOrEqual(1)
 
-    // Plain-language band explanation + RangeBand accessible required-distance marker
+    // Plain-language band explanation + accessible required-distance marker
     expect(screen.getAllByText(/On a bad day about/i, { exact: false }).length).toBeGreaterThanOrEqual(2)
-    expect(screen.getAllByText(/Req: 165 km/i).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText(/✓ P10 covers required 165 km/i).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText(/Need 165 km/i).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText(/Covers 165 km even on a bad day/i).length).toBeGreaterThanOrEqual(2)
   })
 })

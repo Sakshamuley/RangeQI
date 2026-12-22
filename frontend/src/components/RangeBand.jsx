@@ -1,110 +1,123 @@
 /**
- * RangeBand — Phase 5 accessible range visualisation.
+ * RangeBand — Honest uncertainty visualization.
  *
- * Shows p10/p50/p90 range quantiles, manufacturer claimed range, and a clearly
- * labelled required-distance marker without relying on colour alone.
+ * - Min–max band (bad day → best case) with subtle hatch pattern so it reads without colour
+ * - Dashed marker for the trip distance + safety buffer
+ * - Plain sentence first: "On a bad day about X km"
+ * - Screen-reader summary with complete numbers
+ * - Keeps "P10/P50/P90" off the main bar; technical labels live inside "See details"
  */
 export default function RangeBand({ claimed, predicted, required }) {
-  const max = Math.max(claimed, predicted.p90, required ?? 0, 1) * 1.1
+  const max = Math.max(claimed || 0, predicted.p90 || 0, required || 0, 1) * 1.12
   const pctNum = (v) => Math.min(Math.max((v / max) * 100, 0), 100)
   const pct = (v) => `${pctNum(v).toFixed(1)}%`
 
-  let coverageStatus = null
+  const markerLeft = required != null ? Math.min(Math.max(pctNum(required), 10), 90) : 0
+
+  let coverageText = null
+  let coverageClass = 'text-muted'
   if (required != null) {
     if (predicted.p10 >= required) {
-      coverageStatus = `✓ P10 covers required ${required} km`
+      coverageText = `Covers ${required} km even on a bad day`
+      coverageClass = 'text-accent-deep'
     } else if (predicted.p50 >= required) {
-      coverageStatus = `⚡ Only median P50 covers required ${required} km`
+      coverageText = `Covers ${required} km on a typical day, but not a bad day`
+      coverageClass = 'text-caution-text'
     } else {
-      coverageStatus = `✗ Below required ${required} km`
+      coverageText = `Falls short of ${required} km on a typical day`
+      coverageClass = 'text-danger-text'
     }
   }
 
   const accessibleSummary =
-    `On a bad day about ${predicted.p10} km (P10), typical ${predicted.p50} km (P50), ` +
-    `best case ${predicted.p90} km (P90); claimed ${claimed} km.` +
-    (required != null ? ` Required distance: ${required} km. ${coverageStatus}.` : '')
+    `On a bad day about ${predicted.p10} km, typical day about ${predicted.p50} km, ` +
+    `best case about ${predicted.p90} km; manufacturer claimed ${claimed} km.` +
+    (required != null ? ` Distance needed including safety buffer: ${required} km. ${coverageText}.` : '')
 
   return (
-    <div className="space-y-3" role="region" aria-label={`Range band summary: ${accessibleSummary}`}>
+    <div
+      className="space-y-3"
+      role="region"
+      aria-label={`Range estimate: ${accessibleSummary}`}
+    >
       <p className="sr-only">{accessibleSummary}</p>
 
-      {/* Predicted band */}
-      <div>
-        <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-300 mb-1">
-          <span>Real-world range estimate</span>
-          <span className="text-rangeiq-100 font-medium">{predicted.p50} km (median P50)</span>
-        </div>
+      {/* Plain-language lead sentence */}
+      <p className="text-sm text-ink">
+        On a bad day about{' '}
+        <strong className="font-semibold text-ink">{predicted.p10} km</strong>
+        <span className="text-muted"> (up to {predicted.p90} km on an easy day)</span>
+      </p>
 
-        {/* Required-distance marker explicit text label above track */}
+      {/* Real-world band track */}
+      <div>
         {required != null && (
-          <div className="relative h-5 mb-1 text-[11px]" aria-hidden="true">
+          <div className="relative mb-1.5 h-6" aria-hidden="true">
             <span
-              className="absolute -translate-x-1/2 whitespace-nowrap px-1.5 py-0.5 rounded bg-amber-950/90 border border-amber-500/70 text-amber-200 font-medium"
-              style={{ left: pct(required) }}
+              className="absolute -translate-x-1/2 whitespace-nowrap rounded-chip border border-ink bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink"
+              style={{ left: `${markerLeft}%` }}
             >
-              Req: {required} km ▼
+              Need {required} km ↓
             </span>
           </div>
         )}
 
-        <div className="relative h-7 bg-slate-900 rounded-full overflow-hidden border border-slate-700/80">
-          {/* p10–p90 band */}
+        <div className="relative h-8 overflow-hidden rounded-full border border-line bg-ground">
+          {/* Hatched min-max band for colour-blind readability */}
           <div
-            className="absolute top-0 bottom-0 bg-rangeiq-600/45 border-x border-rangeiq-500/70 rounded-full"
+            className="absolute bottom-0 top-0 rounded-full border-x-2 border-accent"
             style={{
               left: pct(predicted.p10),
-              width: `${Math.max(((predicted.p90 - predicted.p10) / max) * 100, 1)}%`,
+              width: `${Math.max(((predicted.p90 - predicted.p10) / max) * 100, 2)}%`,
+              backgroundImage:
+                'repeating-linear-gradient(135deg, rgba(14,122,95,0.22) 0px, rgba(14,122,95,0.22) 5px, rgba(14,122,95,0.10) 5px, rgba(14,122,95,0.10) 10px)',
             }}
           />
-          {/* p50 median line */}
+
+          {/* Typical day median marker */}
           <div
-            className="absolute top-0.5 bottom-0.5 w-1 bg-rangeiq-100 rounded"
+            className="absolute bottom-0.5 top-0.5 w-1 -translate-x-1/2 rounded bg-accent-deep"
             style={{ left: pct(predicted.p50) }}
           />
-          {/* required marker line */}
+
+          {/* Dashed trip requirement marker */}
           {required != null && (
             <div
-              className="absolute top-0 bottom-0 w-0.5 border-l-2 border-dashed border-amber-300"
+              className="absolute bottom-0 top-0 w-0 border-l-2 border-dashed border-ink"
               style={{ left: pct(required) }}
             />
           )}
         </div>
 
-        <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-300 mt-1.5">
+        <div className="mt-1.5 flex flex-wrap justify-between gap-2 text-xs text-muted">
           <span>
-            <strong>{predicted.p10} km</strong>{' '}
-            <span className="text-slate-400">(bad day P10)</span>
+            <strong className="font-semibold text-ink">{predicted.p10} km</strong> bad day
           </span>
           <span>
-            <strong>{predicted.p90} km</strong>{' '}
-            <span className="text-slate-400">(optimistic P90)</span>
+            <strong className="font-semibold text-accent-deep">{predicted.p50} km</strong> typical
+          </span>
+          <span>
+            <strong className="font-semibold text-ink">{predicted.p90} km</strong> best day
           </span>
         </div>
       </div>
 
-      {/* Claimed bar */}
-      <div>
-        <div className="flex justify-between text-xs text-slate-300 mb-1">
-          <span>Manufacturer claimed</span>
-          <span className="text-amber-300 font-medium">{claimed} km</span>
+      {/* Manufacturer claimed bar (muted contrast so it doesn't dominate reality) */}
+      <div className="space-y-1">
+        <div className="flex justify-between text-xs text-muted">
+          <span>Manufacturer lab claim (often optimistic)</span>
+          <span className="font-medium text-ink">{claimed} km</span>
         </div>
-        <div className="relative h-3 bg-slate-900 rounded-full overflow-hidden border border-slate-700/80">
+        <div className="relative h-2.5 overflow-hidden rounded-full border border-line bg-ground">
           <div
-            className="absolute top-0 bottom-0 left-0 bg-amber-600/50 rounded-full"
+            className="absolute bottom-0 left-0 top-0 rounded-full border-r border-caution bg-caution-tint"
             style={{ width: pct(claimed) }}
           />
         </div>
       </div>
 
-      {required != null && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-          <span>
-            <span aria-hidden="true" className="font-mono text-amber-300 mr-1">┃</span>
-            Required: <strong>{required} km</strong> (trip + reserve)
-          </span>
-          <span className="text-slate-200 font-medium">{coverageStatus}</span>
-        </div>
+      {coverageText && (
+        <p className={`text-xs font-medium ${coverageClass}`}>{coverageText}</p>
       )}
     </div>
   )

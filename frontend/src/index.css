@@ -2,16 +2,26 @@
 @tailwind components;
 @tailwind utilities;
 
-body {
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+@layer base {
+  html {
+    background-color: #F6F7F4;
+    color: #10201A;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: 'Space Grotesk', system-ui, sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  :focus-visible {
+    outline: 3px solid #0B5F4A;
+    outline-offset: 2px;
+  }
 }
 
 .leaflet-container {
-  background: #1e293b;
-  border-radius: 0.75rem;
-}
-
-:focus-visible {
-  outline: 2px solid #10b981;
-  outline-offset: 2px;
+  background: #ECEFE9;
+  border-radius: 12px;
 }
