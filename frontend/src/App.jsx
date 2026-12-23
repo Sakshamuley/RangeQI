@@ -55,12 +55,13 @@ function NotFoundPage() {
 }
 
 export default function App() {
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [openMenuRoute, setOpenMenuRoute] = useState(null)
   const location = useLocation()
+  const routeKey = `${location.pathname}${location.hash}`
+  const menuOpen = openMenuRoute === routeKey
 
-  // Close mobile menu and handle hash scrolling when route changes
+  // Handle hash scrolling when route changes
   useEffect(() => {
-    setMenuOpen(false)
     if (location.hash) {
       const target = document.getElementById(location.hash.slice(1))
       if (target) {
@@ -75,7 +76,7 @@ export default function App() {
   useEffect(() => {
     if (!menuOpen) return
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setMenuOpen(false)
+      if (e.key === 'Escape') setOpenMenuRoute(null)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -150,7 +151,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
+            onClick={() => setOpenMenuRoute((prev) => (prev === routeKey ? null : routeKey))}
             aria-expanded={menuOpen}
             aria-controls="mobile-nav"
             aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
@@ -173,6 +174,7 @@ export default function App() {
                   <li key={item.to}>
                     <Link
                       to={item.to}
+                      onClick={() => setOpenMenuRoute(null)}
                       aria-current={active ? 'page' : undefined}
                       className={mobileLinkClass(active)}
                     >
