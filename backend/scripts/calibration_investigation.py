@@ -1,18 +1,21 @@
 """
-Phase 6.2: Physically motivated calibration investigation.
+Step 3 / Phase 6.2: Physically motivated calibration investigation.
 
-Tests physically motivated single-factor hypotheses on top of the current
-physics simulator WITHOUT touching calibrated_params.json on disk:
-  1. baseline: current simulator (for exact comparison)
+Tests physically motivated single-factor hypotheses WITHOUT touching
+calibrated_params.json on disk:
+  1. baseline: current simulator (double-counted stop regen, for exact reference)
   2. fix_stop_regen: remove double-counting of stop-and-go regen credit
      (currently J_regen -= total_ke*eta_regen AND J_inertia = total_ke*(1-eta_regen)/eta_drive)
-  3. load_dep_eta: motor/inverter efficiency roll-off at light part-load torque
-  4. speed_profile: speed fluctuation variance (1 + 3*CV^2) in aerodynamic drag
-  5. crr_0135 / crr_0150: higher rolling resistance nominal for Indian asphalt/SUV tyres
+  3. rf_load_dep_eta / rf_load_dep_eta_mild: part-load motor/inverter efficiency roll-off
+     on top of fix_stop_regen
+  4. rf_speed_profile: speed fluctuation variance (1 + 3*CV^2) in aerodynamic drag
+     on top of fix_stop_regen
+  5. rf_crr_0125 / rf_crr_0135 / rf_crr_0150 / rf_crr_0165: rolling resistance range
+     for Indian asphalt/SUV tyres on top of fix_stop_regen
 
-For each candidate, calibrates (p_aux_kw, eta_regen) on the 5-case calibration set,
-checks bound status, evaluates 16-case road-test MAE/MAPE/Spearman rho, and evaluates
-16-fold leave-one-out out-of-sample error.
+Also prints per-EV residuals (sorted by kerb weight) and MC [p10, p90] band coverage
+(with nominal parameter spreads from PARAM_CATALOGUE and bootstrap std from the
+current calibrated_params.json for fair side-by-side comparison).
 
 Usage:
     cd backend
@@ -45,6 +48,7 @@ from app.core.simulator import (
 from app.core.validation import (
     BOUND_TOL_ETA,
     BOUND_TOL_P_AUX,
+    CALIBRATED_PARAMS_JSON,
     CALIBRATION_CASES,
     ETA_HI,
     ETA_LO,
@@ -75,15 +79,24 @@ def _sim_leg(
     p_hvac_kw = hvac_power_kw(temperature_c, cfg) if ac_on else 0.0
     p_aux_kw = cfg.p_aux_kw
 
-    crr = cfg.crr
-    if variant == "crr_0135":
-        crr = 0.0135
-    elif variant == "crr_0150":
-        crr = 0.0150
+    # Apply Crr override only when not already explicitly varied by MC (default 0.011)
+    crr_delta = 0.0
+    if variant == "rf_crr_0125":
+        crr_delta = 0.0125 - 0.011
+    elif variant == "rf_crr_0135":
+        crr_delta = 0.0135 - 0.011
+    elif variant == "rf_crr_0150":
+        crr_delta = 0.0150 - 0.011
+    elif variant == "rf_crr_0165":
+        crr_delta = 0.0165 - 0.011
+    crr = max(0.005, cfg.crr + crr_delta)
 
     aero_speed_mult = 1.0
-    if variant == "speed_profile":
+    if variant == "rf_speed_profile":
         cv = 0.30 if v_kmh < 50.0 else 0.15
+        aero_speed_mult = math.sqrt(1.0 + 3.0 * cv * cv)
+    elif variant == "rf_speed_profile_strong":
+        cv = 0.45 if v_kmh < 50.0 else 0.20
         aero_speed_mult = math.sqrt(1.0 + 3.0 * cv * cv)
 
     f_aero = 0.5 * rho * cda * ((v_mps * aero_speed_mult) + cfg.v_wind_mps) ** 2
@@ -93,10 +106,14 @@ def _sim_leg(
     t_s = length_m / v_mps
 
     eta_drive = cfg.eta_drive
-    if variant == "load_dep_eta":
+    if variant == "rf_load_dep_eta":
         p_wheel_w = f_total * v_mps
         load_frac = min(max(p_wheel_w / max(ev.motor_power_kw * 1000.0, 1000.0), 0.01), 1.0)
         eta_drive = max(0.55, min(cfg.eta_drive * (1.0 - 0.25 * math.exp(-load_frac / 0.06)), 0.96))
+    elif variant == "rf_load_dep_eta_mild":
+        p_wheel_w = f_total * v_mps
+        load_frac = min(max(p_wheel_w / max(ev.motor_power_kw * 1000.0, 1000.0), 0.01), 1.0)
+        eta_drive = max(0.70, min(cfg.eta_drive * (1.0 - 0.15 * math.exp(-load_frac / 0.08)), 0.96))
 
     j_aero = f_aero * length_m / eta_drive
     j_roll = f_roll * length_m / eta_drive
@@ -107,12 +124,13 @@ def _sim_leg(
     ke_per_stop_j = 0.5 * total_mass_kg * (v_mps ** 2) * cfg.inertia_factor
     total_ke_j = spk * distance_km * ke_per_stop_j
 
-    if variant == "fix_stop_regen":
-        j_regen = -total_ke_j * cfg.eta_regen
-        j_inertia = total_ke_j / eta_drive
-    else:
+    if variant == "baseline":
         j_regen = -total_ke_j * cfg.eta_regen
         j_inertia = total_ke_j * (1.0 - cfg.eta_regen) / eta_drive
+    else:
+        # True energy conservation: battery supplies full KE/eta_drive, regen returns KE*eta_regen
+        j_regen = -total_ke_j * cfg.eta_regen
+        j_inertia = total_ke_j / eta_drive
 
     total_j = j_aero + j_roll + j_regen + j_inertia + j_aux + j_hvac
     return total_j / 3600.0 / distance_km
@@ -120,16 +138,42 @@ def _sim_leg(
 
 def _predict_case(ev_specs: dict[str, dict[str, float]], ev_name: str, cfg: PhysicsConfig, variant: str) -> float:
     ev = EVSpecs(**ev_specs[ev_name])
-    c = _sim_leg(ev, SCENARIO["distance_per_leg_km"], SCENARIO["city_speed_kmh"], SCENARIO["temperature_c"], SCENARIO["num_passengers"], SCENARIO["ac_on"], cfg, variant)
-    h = _sim_leg(ev, SCENARIO["distance_per_leg_km"], SCENARIO["highway_speed_kmh"], SCENARIO["temperature_c"], SCENARIO["num_passengers"], SCENARIO["ac_on"], cfg, variant)
+    c = _sim_leg(
+        ev,
+        SCENARIO["distance_per_leg_km"],
+        SCENARIO["city_speed_kmh"],
+        SCENARIO["temperature_c"],
+        SCENARIO["num_passengers"],
+        SCENARIO["ac_on"],
+        cfg,
+        variant,
+    )
+    h = _sim_leg(
+        ev,
+        SCENARIO["distance_per_leg_km"],
+        SCENARIO["highway_speed_kmh"],
+        SCENARIO["temperature_c"],
+        SCENARIO["num_passengers"],
+        SCENARIO["ac_on"],
+        cfg,
+        variant,
+    )
     w_c = SCENARIO["city_fraction"]
     return w_c * c + (1.0 - w_c) * h
 
 
-def _calibrate_variant(ev_specs: dict[str, dict[str, float]], cases: list[dict], variant: str, refine: bool = True) -> tuple[float, float, float]:
+def _calibrate_variant(
+    ev_specs: dict[str, dict[str, float]],
+    cases: list[dict],
+    variant: str,
+    refine: bool = True,
+) -> tuple[float, float, float]:
     def rmse(p: float, e: float) -> float:
         cfg = PhysicsConfig(p_aux_kw=p, eta_regen=e)
-        return math.sqrt(sum((_predict_case(ev_specs, c["ev_name"], cfg, variant) - c["measured_wh_per_km"]) ** 2 for c in cases) / len(cases))
+        return math.sqrt(
+            sum((_predict_case(ev_specs, c["ev_name"], cfg, variant) - c["measured_wh_per_km"]) ** 2 for c in cases)
+            / len(cases)
+        )
 
     p_grid = np.linspace(P_AUX_LO, P_AUX_HI, GRID_P_AUX_N)
     e_grid = np.linspace(ETA_LO, ETA_HI, GRID_ETA_N)
@@ -155,13 +199,64 @@ def _calibrate_variant(ev_specs: dict[str, dict[str, float]], cases: list[dict],
     return (best_p, best_e, best_r) if r_fit > best_r else (p_fit, e_fit, r_fit)
 
 
-def run_investigation() -> list[dict[str, Any]]:
+def _mc_band_coverage(
+    ev_specs: dict[str, dict[str, float]],
+    cases: list[dict],
+    p_fit: float,
+    e_fit: float,
+    sigma_p: float,
+    sigma_e: float,
+    variant: str,
+    n_mc: int = 1000,
+    seed: int = 42,
+) -> tuple[int, int, float]:
+    rng = np.random.default_rng(seed)
+    hits = 0
+    widths: list[float] = []
+    for c in cases:
+        samples = np.empty(n_mc, dtype=float)
+        for k in range(n_mc):
+            cfg = PhysicsConfig(
+                crr=float(np.clip(rng.normal(0.011, 0.002), 0.005, 0.025)),
+                eta_drive=float(np.clip(rng.normal(0.92, 0.02), 0.70, 0.99)),
+                eta_regen=float(np.clip(rng.normal(e_fit, sigma_e), ETA_LO, ETA_HI)),
+                inertia_factor=float(np.clip(rng.normal(1.05, 0.02), 1.0, 1.2)),
+                v_wind_mps=float(rng.normal(0.0, 2.0)),
+                p_aux_kw=float(np.clip(rng.normal(p_fit, sigma_p), P_AUX_LO, P_AUX_HI)),
+                stops_per_km_urban=float(max(0.1, rng.normal(1.5, 0.5))),
+                stops_per_km_mixed=float(max(0.05, rng.normal(0.5, 0.2))),
+                stops_per_km_highway=float(max(0.0, rng.normal(0.05, 0.02))),
+            )
+            samples[k] = _predict_case(ev_specs, c["ev_name"], cfg, variant)
+        lo, hi = np.percentile(samples, [10, 90])
+        widths.append(float(hi - lo))
+        if lo <= c["measured_wh_per_km"] <= hi:
+            hits += 1
+    return hits, len(cases), float(np.mean(widths))
+
+
+def run_investigation() -> dict[str, Any]:
     ev_specs = load_ev_specs()
     cases = _load_validation_cases()
     calib = [c for c in cases if c["ev_name"] in CALIBRATION_CASES]
     meas16 = [c["measured_wh_per_km"] for c in cases]
 
-    variants = ["baseline", "fix_stop_regen", "load_dep_eta", "speed_profile", "crr_0135", "crr_0150"]
+    cal_data = json.loads(CALIBRATED_PARAMS_JSON.read_text(encoding="utf-8"))
+    sigma_p = float(cal_data.get("bootstrap_p_aux_std", 0.3771))
+    sigma_e = float(cal_data.get("bootstrap_eta_regen_std", 0.0869))
+
+    variants = [
+        "baseline",
+        "fix_stop_regen",
+        "rf_load_dep_eta",
+        "rf_load_dep_eta_mild",
+        "rf_speed_profile",
+        "rf_speed_profile_strong",
+        "rf_crr_0125",
+        "rf_crr_0135",
+        "rf_crr_0150",
+        "rf_crr_0165",
+    ]
     results: list[dict[str, Any]] = []
 
     for variant in variants:
@@ -178,11 +273,17 @@ def run_investigation() -> list[dict[str, Any]]:
         for i in range(len(cases)):
             train_i = [c for j, c in enumerate(cases) if j != i]
             pi, ei, _ = _calibrate_variant(ev_specs, train_i, variant, refine=False)
-            loo_preds.append(_predict_case(ev_specs, cases[i]["ev_name"], PhysicsConfig(p_aux_kw=pi, eta_regen=ei), variant))
+            loo_preds.append(
+                _predict_case(ev_specs, cases[i]["ev_name"], PhysicsConfig(p_aux_kw=pi, eta_regen=ei), variant)
+            )
 
         loo_mae = float(np.mean([abs(a - b) for a, b in zip(loo_preds, meas16)]))
         loo_mape = float(np.mean([abs(a - b) / b * 100.0 for a, b in zip(loo_preds, meas16)]))
         loo_rho = float(scipy.stats.spearmanr(meas16, loo_preds).statistic)
+
+        cov_hits, cov_n, cov_width = _mc_band_coverage(
+            ev_specs, cases, p_fit, e_fit, sigma_p, sigma_e, variant, n_mc=1000, seed=42
+        )
 
         results.append({
             "variant": variant,
@@ -198,13 +299,41 @@ def run_investigation() -> list[dict[str, Any]]:
             "loo_mae": round(loo_mae, 3),
             "loo_mape": round(loo_mape, 3),
             "loo_rho": round(loo_rho, 4),
+            "mc_cov_n_inside": cov_hits,
+            "mc_cov_n": cov_n,
+            "mc_cov_pct": round(cov_hits / cov_n * 100.0, 2),
+            "mc_mean_width_wh_km": round(cov_width, 2),
         })
-    return results
+
+    # Per-EV residuals for fix_stop_regen
+    p_rf, e_rf, _ = _calibrate_variant(ev_specs, calib, "fix_stop_regen", refine=True)
+    cfg_rf = PhysicsConfig(p_aux_kw=p_rf, eta_regen=e_rf)
+    residuals = []
+    for c in cases:
+        sp = ev_specs[c["ev_name"]]
+        pred = _predict_case(ev_specs, c["ev_name"], cfg_rf, "fix_stop_regen")
+        residuals.append({
+            "ev_name": c["ev_name"],
+            "set": c["set"],
+            "kerb_weight_kg": sp["kerb_weight_kg"],
+            "drag_coefficient": sp["drag_coefficient"],
+            "frontal_area_m2": sp["frontal_area_m2"],
+            "motor_power_kw": sp["motor_power_kw"],
+            "measured_wh_km": round(c["measured_wh_per_km"], 2),
+            "predicted_wh_km": round(pred, 2),
+            "error_wh_km": round(pred - c["measured_wh_per_km"], 2),
+        })
+    residuals.sort(key=lambda r: r["kerb_weight_kg"])
+
+    return {
+        "sigma_source": f"calibrated_params.json (p_aux={sigma_p:.4f}, eta_regen={sigma_e:.4f})",
+        "variants": results,
+        "fix_stop_regen_residuals": residuals,
+    }
 
 
 def main() -> None:
-    rows = run_investigation()
-    print(json.dumps(rows, indent=2))
+    print(json.dumps(run_investigation(), indent=2))
 
 
 if __name__ == "__main__":

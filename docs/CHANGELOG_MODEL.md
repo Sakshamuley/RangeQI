@@ -88,3 +88,30 @@ Unchanged on flat constant-leg benchmark scenario (`calibrated_params.json`: `p_
 **Honest Trade-off Note (Rule 6)**:
 * On `n = 16` road tests, `ml_ratio` tightened band width (`53.12 → 49.28 Wh/km`, test set `54.39 → 50.27 Wh/km`) at identical `87.5%` (14/16) coverage, while its road-test point MAE increased slightly (`11.927 → 12.091 Wh/km`, ρ `0.7647 → 0.7412`) because training shifted to variable multi-segment routes + wind rather than uniform constant speeds. Monotonic constraints helped `energy` (`MAE 12.45 → 12.30`), though `ml_ratio` remains much stronger overall (`R² = 0.9937`).
 * **Speed vs Accuracy**: `QuantilePredictor.predict_batch` evaluates 16 EVs in **34.47 ms** vs **1,253.71 ms** for 1,000-draw Monte Carlo (**36.4× faster**). The ML layer adds **runtime speed only**, not road-test accuracy; direct Monte Carlo remains the simplest and most accurate band method.
+
+---
+
+## Step 3 — Calibration Investigation On Top Of `fix_stop_regen` (`backend/scripts/calibration_investigation.py`)
+
+Note: `simulator.py` still contains the double-counted stop-and-go regen term pending approval (`J_regen -= seg_ke_J * eta_regen` and `J_inertia += seg_ke_J * (1 - eta_regen) / eta_drive`). Step 3 evaluates every single-factor fix **on top of** `fix_stop_regen` (`J_inertia = seg_ke_J / eta_drive`, `J_regen = -seg_ke_J * eta_regen`), with MC `[p10, p90]` band coverage (`n_mc = 1,000`, `seed = 42`) using `calibrated_params.json` bootstrap stds (`p_aux_std = 0.3771 kW`, `eta_regen_std = 0.0869`).
+
+| Variant | Prior Bias (Wh/km) | `p_aux` (kW) | `eta_regen` | Calib RMSE | All-16 MAE / MAPE / ρ | LOO MAE / MAPE / ρ | MC Cov (Width) | Decision |
+|---|---:|---:|---:|---:|---|---|---|
+| `baseline` (current, double-counted) | -50.51 | 0.1000 (bound) | 0.1276 | 10.544 | 12.244 / 9.129% / 0.7412 | 13.788 / 10.355% / 0.7412 | 14/16, 87.5% (52.05) | Reference |
+| `fix_stop_regen` | **-14.77** | 0.1000 (bound) | **0.2663** | 10.544 | 12.244 / 9.129% / 0.7412 | 13.915 / 10.380% / 0.7412 | 13/16, 81.3% (49.68) | Corrects double-counting bug; pending approval to apply + run `cli all` |
+| `rf_load_dep_eta` (strong) | +6.96 | 0.1000 (bound) | 0.6589 | **9.570** | 12.993 / 9.742% / 0.7265 | 14.119 / 10.402% / 0.7118 | 13/16, 81.3% (45.50) | **Rejected**: overfits 5-case calib; worsens all-16 & LOO |
+| `rf_load_dep_eta_mild` | -0.46 | 0.1000 (bound) | 0.5304 | 9.701 | 12.550 / 9.391% / 0.7412 | 14.200 / 10.525% / 0.7059 | 13/16, 81.3% (47.21) | **Rejected**: worsens all-16 MAE/MAPE and LOO MAE/MAPE/ρ |
+| `rf_speed_profile` (CV 0.30/0.15) | -10.66 | 0.1000 (bound) | 0.3483 | 10.993 | 12.148 / 9.073% / 0.7412 | 14.108 / 10.456% / 0.7412 | 13/16, 81.3% (48.69) | **Rejected**: worsens calib RMSE and LOO MAE/MAPE |
+| `rf_speed_profile_strong` (CV 0.45/0.20) | -6.62 | 0.1000 (bound) | 0.4289 | 11.452 | **12.054 / 9.017%** / 0.7412 | **13.278 / 9.928%** / 0.7088 | 13/16, 81.3% (48.12) | **Not forced**: worsens calib RMSE and LOO ρ; high unmeasured CV |
+| `rf_crr_0125` (`Crr = 0.0125`) | -6.85 | 0.1000 (bound) | 0.4230 | 10.544 | 12.244 / 9.129% / 0.7412 | 13.578 / 10.148% / 0.7382 | 13/16, 81.3% (46.59) | **Not forced**: collinear with `eta_regen` |
+| `rf_crr_0135` (`Crr = 0.0135`) | -1.56 | 0.1000 (bound) | 0.5275 | 10.544 | 12.244 / 9.129% / 0.7412 | 13.936 / 10.389% / 0.7382 | 13/16, 81.3% (45.06) | **Not forced**: collinear with `eta_regen` |
+| `rf_crr_0150` (`Crr = 0.0150`) | +6.37 | 0.1000 (bound) | 0.6843 | 10.544 | 12.244 / 9.129% / 0.7412 | 14.060 / 10.440% / 0.7412 | 13/16, 81.3% (42.99) | **Not forced**: collinear with `eta_regen` |
+| `rf_crr_0165` (`Crr = 0.0165`) | +14.29 | 0.1000 (bound) | 0.8411 | 10.544 | 12.244 / 9.129% / 0.7412 | 13.699 / 10.105% / 0.7412 | 13/16, 81.3% (41.39) | **Not forced**: collinear with `eta_regen` |
+
+**Why `p_aux_kw` stays on the `0.10 kW` lower bound in every variant**:
+- Under `fix_stop_regen`, the lightest calibration car (`MG Comet EV`, 1,045 kg, assumed `Cd=0.35`, `A=2.05`) is **over-predicted by `+20.74 Wh/km`** (89.5 measured vs 110.2 predicted), while heavier EVs (`Tata Harrier EV AWD` 2,150 kg `-6.88`, `VinFast VF7 AWD` 1,930 kg `-15.38`, `Mahindra BE 6` 1,900 kg `-12.99`) are **under-predicted**.
+- `p_aux_kw` shifts every EV equally (independent of mass), so raising it worsens the Comet over-prediction. The optimiser therefore pins `p_aux_kw` at `0.10 kW` and uses `eta_regen` to tilt the mass slope.
+- Shifting `Crr` is **exact linear collinearity** with `eta_regen` on the fixed-speed benchmark because both rolling resistance and stop-and-go kinetic energy scale linearly with vehicle mass (`m`): all-16 MAE/MAPE/ρ are bit-for-bit identical across `Crr = 0.011–0.0165`.
+- Biggest individual test-set residual outliers are `MG Windsor EV` (`+33.33 Wh/km`, assumed `Cd=0.34, A=2.55`) and `Hyundai Creta Electric LR` (`+19.58 Wh/km`, published `Cd=0.28`, assumed `A=2.40`).
+
+No bounds were widened, and no files in `backend/data/*.json` were modified.
