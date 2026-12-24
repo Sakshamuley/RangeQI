@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from app.services.resilience import OSRM_TIMEOUT, call_with_retry
+from app.services.resilience import OSRM_TIMEOUT, call_with_retry, safe_error_summary
 
 logger = logging.getLogger(__name__)
 
@@ -335,7 +335,8 @@ async def fetch_osrm_route(
             "fallback_reason": None,
         }
     except Exception as exc:
-        logger.warning("OSRM request failed: %s — using straight-line fallback", exc)
+        err_summary = safe_error_summary(exc)
+        logger.warning("OSRM request failed (%s) — using straight-line fallback", err_summary)
         from app.services.service_status import record_service_status
-        record_service_status("osrm", "degraded", str(exc))
-        return _haversine_fallback(lat1, lon1, lat2, lon2, str(exc))
+        record_service_status("osrm", "degraded", err_summary)
+        return _haversine_fallback(lat1, lon1, lat2, lon2, err_summary)

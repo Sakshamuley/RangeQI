@@ -25,6 +25,23 @@ class CircuitBreakerOpenError(RuntimeError):
     """Raised when an upstream service circuit breaker is open."""
 
 
+def safe_error_summary(exc: Exception) -> str:
+    """
+    Return a concise, user-safe error summary without leaking URLs, query strings,
+    or API keys (e.g. OpenWeatherMap `appid`) into warnings, health JSON, or logs.
+    """
+    if isinstance(exc, CircuitBreakerOpenError):
+        return "circuit breaker open — temporarily paused"
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code if exc.response is not None else "error"
+        return f"HTTP {code}"
+    if isinstance(exc, httpx.TimeoutException):
+        return "request timed out"
+    if isinstance(exc, httpx.TransportError):
+        return "network error"
+    return type(exc).__name__
+
+
 def _is_retryable(exc: Exception) -> bool:
     """Return True for transient network/timeout/5xx/429 errors."""
     if isinstance(exc, (httpx.TimeoutException, httpx.TransportError, ConnectionError, TimeoutError, OSError)):
@@ -158,7 +175,7 @@ async def call_with_retry(
                 delay = base_backoff_s * (2 ** (attempt - 1))
                 logger.warning(
                     "%s call attempt %d/%d failed (%s); retrying in %.2fs",
-                    service_name, attempt, max_attempts, exc, delay,
+                    service_name, attempt, max_attempts, safe_error_summary(exc), delay,
                 )
                 await asyncio.sleep(delay)
 
