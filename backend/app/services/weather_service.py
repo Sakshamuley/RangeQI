@@ -21,7 +21,7 @@ from typing import Any
 
 import httpx
 
-from app.services.resilience import WEATHER_TIMEOUT, call_with_retry
+from app.services.resilience import WEATHER_TIMEOUT, call_with_retry, safe_error_summary
 
 logger = logging.getLogger(__name__)
 
@@ -132,9 +132,10 @@ async def fetch_temperature(
                 "fallback_reason": None,
             }
         except Exception as exc:
-            logger.warning("OpenWeatherMap failed: %s", exc)
+            summary = safe_error_summary(exc)
+            logger.warning("OpenWeatherMap failed (%s)", summary)
             reason = (
-                f"Weather API error ({exc}). "
+                f"Weather service unavailable ({summary}). "
                 f"Using season-average temperature for '{season}'."
             )
     else:

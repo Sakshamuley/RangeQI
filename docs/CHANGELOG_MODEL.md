@@ -88,3 +88,87 @@ Unchanged on flat constant-leg benchmark scenario (`calibrated_params.json`: `p_
 **Honest Trade-off Note (Rule 6)**:
 * On `n = 16` road tests, `ml_ratio` tightened band width (`53.12 → 49.28 Wh/km`, test set `54.39 → 50.27 Wh/km`) at identical `87.5%` (14/16) coverage, while its road-test point MAE increased slightly (`11.927 → 12.091 Wh/km`, ρ `0.7647 → 0.7412`) because training shifted to variable multi-segment routes + wind rather than uniform constant speeds. Monotonic constraints helped `energy` (`MAE 12.45 → 12.30`), though `ml_ratio` remains much stronger overall (`R² = 0.9937`).
 * **Speed vs Accuracy**: `QuantilePredictor.predict_batch` evaluates 16 EVs in **34.47 ms** vs **1,253.71 ms** for 1,000-draw Monte Carlo (**36.4× faster**). The ML layer adds **runtime speed only**, not road-test accuracy; direct Monte Carlo remains the simplest and most accurate band method.
+
+---
+
+## Step 3 — Calibration Investigation On Top Of `fix_stop_regen` (`backend/scripts/calibration_investigation.py`)
+
+Note: `simulator.py` still contains the double-counted stop-and-go regen term pending approval (`J_regen -= seg_ke_J * eta_regen` and `J_inertia += seg_ke_J * (1 - eta_regen) / eta_drive`). Step 3 evaluates every single-factor fix **on top of** `fix_stop_regen` (`J_inertia = seg_ke_J / eta_drive`, `J_regen = -seg_ke_J * eta_regen`), with MC `[p10, p90]` band coverage (`n_mc = 1,000`, `seed = 42`) using `calibrated_params.json` bootstrap stds (`p_aux_std = 0.3771 kW`, `eta_regen_std = 0.0869`).
+
+| Variant | Prior Bias (Wh/km) | `p_aux` (kW) | `eta_regen` | Calib RMSE | All-16 MAE / MAPE / ρ | LOO MAE / MAPE / ρ | MC Cov (Width) | Decision |
+|---|---:|---:|---:|---:|---|---|---|
+| `baseline` (current, double-counted) | -50.51 | 0.1000 (bound) | 0.1276 | 10.544 | 12.244 / 9.129% / 0.7412 | 13.788 / 10.355% / 0.7412 | 14/16, 87.5% (52.05) | Reference |
+| `fix_stop_regen` | **-14.77** | 0.1000 (bound) | **0.2663** | 10.544 | 12.244 / 9.129% / 0.7412 | 13.915 / 10.380% / 0.7412 | 13/16, 81.3% (49.68) | Corrects double-counting bug; pending approval to apply + run `cli all` |
+| `rf_load_dep_eta` (strong) | +6.96 | 0.1000 (bound) | 0.6589 | **9.570** | 12.993 / 9.742% / 0.7265 | 14.119 / 10.402% / 0.7118 | 13/16, 81.3% (45.50) | **Rejected**: overfits 5-case calib; worsens all-16 & LOO |
+| `rf_load_dep_eta_mild` | -0.46 | 0.1000 (bound) | 0.5304 | 9.701 | 12.550 / 9.391% / 0.7412 | 14.200 / 10.525% / 0.7059 | 13/16, 81.3% (47.21) | **Rejected**: worsens all-16 MAE/MAPE and LOO MAE/MAPE/ρ |
+| `rf_speed_profile` (CV 0.30/0.15) | -10.66 | 0.1000 (bound) | 0.3483 | 10.993 | 12.148 / 9.073% / 0.7412 | 14.108 / 10.456% / 0.7412 | 13/16, 81.3% (48.69) | **Rejected**: worsens calib RMSE and LOO MAE/MAPE |
+| `rf_speed_profile_strong` (CV 0.45/0.20) | -6.62 | 0.1000 (bound) | 0.4289 | 11.452 | **12.054 / 9.017%** / 0.7412 | **13.278 / 9.928%** / 0.7088 | 13/16, 81.3% (48.12) | **Not forced**: worsens calib RMSE and LOO ρ; high unmeasured CV |
+| `rf_crr_0125` (`Crr = 0.0125`) | -6.85 | 0.1000 (bound) | 0.4230 | 10.544 | 12.244 / 9.129% / 0.7412 | 13.578 / 10.148% / 0.7382 | 13/16, 81.3% (46.59) | **Not forced**: collinear with `eta_regen` |
+| `rf_crr_0135` (`Crr = 0.0135`) | -1.56 | 0.1000 (bound) | 0.5275 | 10.544 | 12.244 / 9.129% / 0.7412 | 13.936 / 10.389% / 0.7382 | 13/16, 81.3% (45.06) | **Not forced**: collinear with `eta_regen` |
+| `rf_crr_0150` (`Crr = 0.0150`) | +6.37 | 0.1000 (bound) | 0.6843 | 10.544 | 12.244 / 9.129% / 0.7412 | 14.060 / 10.440% / 0.7412 | 13/16, 81.3% (42.99) | **Not forced**: collinear with `eta_regen` |
+| `rf_crr_0165` (`Crr = 0.0165`) | +14.29 | 0.1000 (bound) | 0.8411 | 10.544 | 12.244 / 9.129% / 0.7412 | 13.699 / 10.105% / 0.7412 | 13/16, 81.3% (41.39) | **Not forced**: collinear with `eta_regen` |
+
+**Why `p_aux_kw` stays on the `0.10 kW` lower bound in every variant**:
+- Under `fix_stop_regen`, the lightest calibration car (`MG Comet EV`, 1,045 kg, assumed `Cd=0.35`, `A=2.05`) is **over-predicted by `+20.74 Wh/km`** (89.5 measured vs 110.2 predicted), while heavier EVs (`Tata Harrier EV AWD` 2,150 kg `-6.88`, `VinFast VF7 AWD` 1,930 kg `-15.38`, `Mahindra BE 6` 1,900 kg `-12.99`) are **under-predicted**.
+- `p_aux_kw` shifts every EV equally (independent of mass), so raising it worsens the Comet over-prediction. The optimiser therefore pins `p_aux_kw` at `0.10 kW` and uses `eta_regen` to tilt the mass slope.
+- Shifting `Crr` is **exact linear collinearity** with `eta_regen` on the fixed-speed benchmark because both rolling resistance and stop-and-go kinetic energy scale linearly with vehicle mass (`m`): all-16 MAE/MAPE/ρ are bit-for-bit identical across `Crr = 0.011–0.0165`.
+- Biggest individual test-set residual outliers are `MG Windsor EV` (`+33.33 Wh/km`, assumed `Cd=0.34, A=2.55`) and `Hyundai Creta Electric LR` (`+19.58 Wh/km`, published `Cd=0.28`, assumed `A=2.40`).
+
+No bounds were widened, and no files in `backend/data/*.json` were modified during the experiment phase.
+
+### Applied: `fix_stop_regen` in `backend/app/core/simulator.py` + `python -m app.cli all`
+
+Applied true energy conservation for stop-and-go events (`J_regen -= seg_ke_J * cfg.eta_regen`, `J_inertia += seg_ke_J / cfg.eta_drive`) and regenerated all artifacts via `python -m app.cli all` (model version `ratio-20261224T125221Z-1a56b3fc`, `calibrated_params_hash = e90afecc`).
+
+| Metric | Before (double-counted) | After (`fix_stop_regen`) |
+|---|---:|---:|
+| `p_aux_kw` (bootstrap std) | 0.1000 kW (0.3771) | 0.1000 kW (0.2844) |
+| `eta_regen` (bootstrap std) | 0.1277 (0.0869) | **0.2661** (0.1342) |
+| Calibration RMSE (`n=5`) | 10.5441 Wh/km | 10.5441 Wh/km |
+| All-16 physics MAE / MAPE / ρ | 12.246 / 9.129% / 0.7412 | **12.244** / 9.129% / 0.7412 |
+| LOO out-of-sample MAE / MAPE / ρ (`n=16`) | 13.788 / 10.355% / 0.7412 | 13.915 / 10.380% / 0.7412 |
+| MC band coverage, all-16 (mean width) | 14/16, 87.50% (43.44 Wh/km) | 13/16, 81.25% (**41.54 Wh/km**) |
+| MC band coverage, 5-case test `n=11` (width) | 9/11, 81.82% (44.7 Wh/km) | 9/11, 81.82% (**42.73 Wh/km**) |
+| MC band coverage, LOO `n=16` (width) | 14/16, 87.50% (45.3 Wh/km) | 13/16, 81.25% (**42.37 Wh/km**) |
+| Road-test `monte_carlo_band` MAE / MAPE / ρ | 11.852 / 8.988% / 0.7529 | **11.822 / 8.951%** / 0.7529 |
+| Road-test `ml_ratio` MAE / MAPE / ρ / Cov (width) | 12.091 / 9.094% / 0.7412 / 87.5% (49.28) | **12.088 / 9.087%** / 0.7412 / 87.5% (**45.90**) |
+| Simulated OOF `ml_ratio` `p50` MAE / RMSE / R² | 2.668 / 3.413 / 0.9937 | **2.627 / 3.355 / 0.9938** |
+| Simulated held-out post-conformal cov (width) | 79.9% | **80.56%** (44.56 Wh/km) |
+
+*Note on `cli all` ordering*: `validate` ran before `generate-data && train`, so the `ml_*_cases` entries inside `validation_results.json` logged `0/0` (stale hash warning during `validate`). The fresh `ml_ratio` road-test coverage reported by `train` in `benchmark_results.json` is **14/16 (87.50%, width 45.90 Wh/km)**.
+
+---
+
+## Step 4 — Uncertainty Skill & Double-Quantiling Fix (`backend/app/core/ml/train.py`, `backend/scripts/uncertainty_skill_check.py`)
+
+**Root cause of negative skill vs constant band**:
+- `training_data.csv` stores `p10_ratio`, `p50_ratio`, and `p90_ratio` computed from 40 Monte Carlo physics draws per trip (already trip-dependent: ratio width correlates with `e0_wh_per_km` `r=-0.476`, `elevation_gain_per_km` `r=-0.434`, `mean_gradient_mpkm` `r=-0.409`, `urban_fraction` `r=+0.280`, `avg_speed_kmh` `r=-0.278`, `headwind_mps` `r=-0.109`).
+- Previously, `train.py` fitted `HistGradientBoostingRegressor(loss="quantile", quantile=0.10/0.90)` on those pre-computed `p10`/`p90` targets (**double-quantiling** the tails to roughly `p1`–`p2` and `p98`–`p99`), inflating width ~22% (`51.83` vs true MC `42.38 Wh/km`) and forcing a negative conformal correction (`q_symmetric_widen = -0.02171`).
+
+**Fix**: Changed `_make_model` default loss from `"quantile"` to `"squared_error"` (keeping `loss="quantile"` available as an explicit argument) and logged `pre_conformal_winkler_20`, `const_ratio_winkler_20`, `winkler_skill_vs_const_ratio_pct`, and `width_r2_vs_true_mc` in `benchmark_results.json`. Retrained via `python -m app.cli train` (model version `ratio-20261224T134223Z-1a56b3fc`).
+
+### Skill Comparison vs Constant Baseline (Held-out Simulated EVs, `n = 900`)
+
+| Method | Cov | Mean Width (Wh/km) | Avg Pinball (↓) | Winkler α=0.2 (↓) | Skill vs Const Ratio | Width R² vs True MC |
+|---|---:|---:|---:|---:|---:|---:|
+| `Const Wh/km (e0 + q10/q90)` | 77.4% | 42.17 | 3.1706 | 63.413 | -0.69% | -0.001 |
+| `Const ratio (e0 * (1 + q10/q90))` | 80.1% | 46.15 | 3.1488 | 62.976 | 0.00% | -0.013 |
+| Before: double-quantiled `ml_ratio` | 86.4% | 51.83 | 3.1760 | 63.521 | **-0.87%** | **-0.550** |
+| After: `squared_error` on `p10/p50/p90_ratio` | **78.3%** | **42.32** | **3.1100** | **62.200** | **+1.23%** | **+0.486** |
+| Alt tested: `quantile` on `mc_sample_ratio` | 69.2% | 37.05 | 3.2186 | 64.372 | -2.22% | -0.088 |
+
+### Before vs After Metrics (`ml_ratio`, version `ratio-20261224T134223Z-1a56b3fc`)
+
+| Metric | Before (double-quantiled) | After (`squared_error`) |
+|---|---:|---:|
+| `p10` / `p90` CV MAE (Wh/km, `simulated`) | 5.095 / 5.540 | **3.450 / 3.806** |
+| `p50` OOF MAE / RMSE / R² (`simulated`) | 2.627 / 3.355 / 0.9938 | 2.697 / 3.440 / 0.9935 |
+| Conformal `q_symmetric_widen` | -0.02171 (shrink) | **+0.00727** (small widen) |
+| Held-out post-conformal cov (width) | 80.56% (44.56 Wh/km) | **80.44%** (44.75 Wh/km) |
+| Held-out 1-sided conservative cov | 90.89% | **90.33%** |
+| Road-test `ml_ratio` MAE / MAPE / ρ (`n=16`) | 12.088 / 9.087% / 0.7412 | **12.045 / 9.076%** / 0.7412 |
+| Road-test `ml_ratio` cov (mean width) | 14/16, 87.5% (45.90 Wh/km) | **13/16, 81.25%** (**36.67 Wh/km**) |
+| Road-test `ml_conformal` cov (mean width) | 13/16, 81.25% (39.53 Wh/km) | **13/16, 81.25%** (**38.81 Wh/km**) |
+| Road-test `monte_carlo_band` (unchanged) | 11.822 / 8.951% / 81.25% (41.54) | 11.822 / 8.951% / 81.25% (41.54) |
+
+*(Note: `p10`/`p90` pinball loss reported in `quantile_models` measures against the already-computed `p10_ratio`/`p90_ratio` targets; true out-of-sample probabilistic skill is measured by `pre_conformal_winkler_20` and `winkler_skill_vs_const_ratio_pct` against `mc_sample_wh_per_km` above.)*

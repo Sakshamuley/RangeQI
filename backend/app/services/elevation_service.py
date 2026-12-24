@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from app.services.resilience import ELEVATION_TIMEOUT, call_with_retry
+from app.services.resilience import ELEVATION_TIMEOUT, call_with_retry, safe_error_summary
 
 logger = logging.getLogger(__name__)
 
@@ -163,13 +163,14 @@ async def fetch_elevations_batched(
         record_service_status("elevation", "ok", f"Fetched {len(elevations)} elevations")
         return elevations, False, None
     except Exception as exc:
-        logger.warning("Open-Elevation failed: %s — using flat terrain", exc)
+        summary = safe_error_summary(exc)
+        logger.warning("Open-Elevation failed (%s) — using flat terrain", summary)
         from app.services.service_status import record_service_status
-        record_service_status("elevation", "degraded", str(exc))
+        record_service_status("elevation", "degraded", summary)
         return (
             [0.0] * len(waypoints),
             True,
-            f"Elevation API unavailable ({exc}). Using flat-terrain estimate (0 m gain/loss).",
+            f"Elevation API unavailable ({summary}). Using flat-terrain estimate (0 m gain/loss).",
         )
 
 

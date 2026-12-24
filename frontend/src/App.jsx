@@ -55,12 +55,13 @@ function NotFoundPage() {
 }
 
 export default function App() {
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [openMenuRoute, setOpenMenuRoute] = useState(null)
   const location = useLocation()
+  const routeKey = `${location.pathname}${location.hash}`
+  const menuOpen = openMenuRoute === routeKey
 
-  // Close mobile menu and handle hash scrolling when route changes
+  // Handle hash scrolling when route changes
   useEffect(() => {
-    setMenuOpen(false)
     if (location.hash) {
       const target = document.getElementById(location.hash.slice(1))
       if (target) {
@@ -75,7 +76,7 @@ export default function App() {
   useEffect(() => {
     if (!menuOpen) return
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') setMenuOpen(false)
+      if (e.key === 'Escape') setOpenMenuRoute(null)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -150,7 +151,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
+            onClick={() => setOpenMenuRoute((prev) => (prev === routeKey ? null : routeKey))}
             aria-expanded={menuOpen}
             aria-controls="mobile-nav"
             aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
@@ -173,6 +174,7 @@ export default function App() {
                   <li key={item.to}>
                     <Link
                       to={item.to}
+                      onClick={() => setOpenMenuRoute(null)}
                       aria-current={active ? 'page' : undefined}
                       className={mobileLinkClass(active)}
                     >
@@ -207,33 +209,41 @@ export default function App() {
       </main>
 
       <footer className="border-t border-line bg-surface">
-        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-6 text-sm text-muted md:flex-row md:items-center md:justify-between md:px-6">
-          <div>
-            <p className="font-display font-semibold text-ink">RangeIQ</p>
-            <p className="mt-0.5 text-muted">
-              Will this EV actually make your daily route?
-            </p>
+        <div className="mx-auto max-w-5xl space-y-4 px-4 py-6 text-sm text-muted md:px-6">
+          <p className="rounded-control border border-line bg-ground px-3.5 py-2.5 text-xs leading-relaxed text-muted">
+            <strong className="font-semibold text-ink">Important:</strong>{' '}
+            Ranges shown are modelled estimates, validated on 16 road tests — not guarantees.
+            Actual range varies with traffic, driving style, terrain, battery condition, and weather.
+            Searches are anonymous and stored trips are purged after 30 days.
+          </p>
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div>
+              <p className="font-display font-semibold text-ink">RangeIQ</p>
+              <p className="mt-0.5 text-muted">
+                Will this EV actually make your daily route?
+              </p>
+            </div>
+            <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Link
+                to="/history"
+                className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
+              >
+                Past searches
+              </Link>
+              <Link
+                to="/benchmark"
+                className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
+              >
+                Accuracy benchmark
+              </Link>
+              <Link
+                to="/about#accuracy"
+                className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
+              >
+                Limitations
+              </Link>
+            </nav>
           </div>
-          <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <Link
-              to="/history"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
-            >
-              Past searches
-            </Link>
-            <Link
-              to="/benchmark"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
-            >
-              Accuracy benchmark
-            </Link>
-            <Link
-              to="/about#accuracy"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
-            >
-              Limitations
-            </Link>
-          </nav>
         </div>
       </footer>
     </div>

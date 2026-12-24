@@ -5,6 +5,7 @@
  * first-time buyer language ("Comfortable" / "Tight" / "Won't make it").
  * Never relies on colour alone.
  */
+import { PLAIN_VERDICT_LABELS } from '../lib/verdict'
 
 function CheckCircleIcon({ className = 'h-4 w-4' }) {
   return (
@@ -32,46 +33,19 @@ function XCircleIcon({ className = 'h-4 w-4' }) {
   )
 }
 
-const VERDICT_CONFIG = {
-  Suitable: {
-    label: 'Comfortable',
-    classes: 'bg-accent-tint border-accent text-accent-deep',
-    Icon: CheckCircleIcon,
-  },
-  suitable: {
-    label: 'Comfortable',
-    classes: 'bg-accent-tint border-accent text-accent-deep',
-    Icon: CheckCircleIcon,
-  },
-  Marginal: {
-    label: 'Tight',
-    classes: 'bg-caution-tint border-caution text-caution-text',
-    Icon: WarningTriangleIcon,
-  },
-  marginal: {
-    label: 'Tight',
-    classes: 'bg-caution-tint border-caution text-caution-text',
-    Icon: WarningTriangleIcon,
-  },
-  'Not suitable': {
-    label: "Won't make it",
-    classes: 'bg-danger-tint border-danger text-danger-text',
-    Icon: XCircleIcon,
-  },
-  not_suitable: {
-    label: "Won't make it",
-    classes: 'bg-danger-tint border-danger text-danger-text',
-    Icon: XCircleIcon,
-  },
-}
-
-export function getPlainVerdict(verdict) {
-  return (VERDICT_CONFIG[verdict] ?? VERDICT_CONFIG['Not suitable']).label
+const VERDICT_STYLE = {
+  Suitable: { classes: 'bg-accent-tint border-accent text-accent-deep', Icon: CheckCircleIcon },
+  suitable: { classes: 'bg-accent-tint border-accent text-accent-deep', Icon: CheckCircleIcon },
+  Marginal: { classes: 'bg-caution-tint border-caution text-caution-text', Icon: WarningTriangleIcon },
+  marginal: { classes: 'bg-caution-tint border-caution text-caution-text', Icon: WarningTriangleIcon },
+  'Not suitable': { classes: 'bg-danger-tint border-danger text-danger-text', Icon: XCircleIcon },
+  not_suitable: { classes: 'bg-danger-tint border-danger text-danger-text', Icon: XCircleIcon },
 }
 
 export default function VerdictBadge({ verdict, size = 'md' }) {
-  const config = VERDICT_CONFIG[verdict] ?? VERDICT_CONFIG['Not suitable']
-  const { Icon } = config
+  const style = VERDICT_STYLE[verdict] ?? VERDICT_STYLE['Not suitable']
+  const label = PLAIN_VERDICT_LABELS[verdict] ?? PLAIN_VERDICT_LABELS['Not suitable']
+  const { Icon } = style
   const sizeClass =
     size === 'sm'
       ? 'px-2.5 py-1 text-xs gap-1'
@@ -79,10 +53,10 @@ export default function VerdictBadge({ verdict, size = 'md' }) {
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center rounded-full border font-semibold whitespace-nowrap ${sizeClass} ${config.classes}`}
+      className={`inline-flex shrink-0 items-center rounded-full border font-semibold whitespace-nowrap ${sizeClass} ${style.classes}`}
     >
       <Icon className={size === 'sm' ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'} />
-      <span>{config.label}</span>
+      <span>{label}</span>
     </span>
   )
 }

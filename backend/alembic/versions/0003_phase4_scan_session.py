@@ -7,8 +7,8 @@ Create Date: 2026-12-11
 
 from __future__ import annotations
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0003_phase4_scan_session"
 down_revision = "0002_phase3_scan_provenance"
