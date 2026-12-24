@@ -209,33 +209,41 @@ export default function App() {
       </main>
 
       <footer className="border-t border-line bg-surface">
-        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 py-6 text-sm text-muted md:flex-row md:items-center md:justify-between md:px-6">
-          <div>
-            <p className="font-display font-semibold text-ink">RangeIQ</p>
-            <p className="mt-0.5 text-muted">
-              Will this EV actually make your daily route?
-            </p>
+        <div className="mx-auto max-w-5xl space-y-4 px-4 py-6 text-sm text-muted md:px-6">
+          <p className="rounded-control border border-line bg-ground px-3.5 py-2.5 text-xs leading-relaxed text-muted">
+            <strong className="font-semibold text-ink">Important:</strong>{' '}
+            Ranges shown are modelled estimates, validated on 16 road tests — not guarantees.
+            Actual range varies with traffic, driving style, terrain, battery condition, and weather.
+            Searches are anonymous and stored trips are purged after 30 days.
+          </p>
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div>
+              <p className="font-display font-semibold text-ink">RangeIQ</p>
+              <p className="mt-0.5 text-muted">
+                Will this EV actually make your daily route?
+              </p>
+            </div>
+            <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Link
+                to="/history"
+                className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
+              >
+                Past searches
+              </Link>
+              <Link
+                to="/benchmark"
+                className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
+              >
+                Accuracy benchmark
+              </Link>
+              <Link
+                to="/about#accuracy"
+                className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
+              >
+                Limitations
+              </Link>
+            </nav>
           </div>
-          <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <Link
-              to="/history"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
-            >
-              Past searches
-            </Link>
-            <Link
-              to="/benchmark"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
-            >
-              Accuracy benchmark
-            </Link>
-            <Link
-              to="/about#accuracy"
-              className="inline-flex min-h-[44px] items-center rounded-control px-3 text-muted underline-offset-4 hover:text-ink hover:underline"
-            >
-              Limitations
-            </Link>
-          </nav>
         </div>
       </footer>
     </div>

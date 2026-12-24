@@ -12,6 +12,7 @@ Recommended host: **Render** (simple Docker builds, automatic HTTPS, persistent 
 | `OPENWEATHER_API_KEY` | Recommended | Live temperature & wind (falls back to seasonal avg with a visible UI warning if unset) | *(secret)* |
 | `OSRM_BASE_URL` | Optional | Routing API base URL (defaults to public demo OSRM; self-host for high traffic) | `http://router.project-osrm.org/route/v1/driving` |
 | `DATABASE_URL` | Optional | SQLite path (or Postgres URI). Keep outside `/workspace/backend/data` in Docker! | `sqlite:////workspace/db/rangeiq.db` |
+| `SCAN_RETENTION_DAYS` | Optional | Days to retain stored trip scans/coordinates before startup purge (default `30`) | `30` |
 | `LOG_LEVEL` | Optional | Logging verbosity (`INFO` default) | `INFO` |
 | `LOG_FORMAT` | Optional | `json` (default for log aggregators) or `text` | `json` |
 

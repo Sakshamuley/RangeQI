@@ -42,6 +42,12 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed_ev_models(db)
+        try:
+            from app.services.retention import purge_expired_scans
+
+            purge_expired_scans(db)
+        except Exception as exc:
+            logger.warning("Expired scan purge failed (%s)", exc)
     finally:
         db.close()
 

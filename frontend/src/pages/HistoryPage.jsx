@@ -157,8 +157,10 @@ export default function HistoryPage() {
         </ul>
       )}
 
-      <p className="text-xs text-muted">
-        Note: &ldquo;Remove&rdquo; hides a search from this browser list; anonymous session data is never linked to your name, email, or phone.
+      <p className="text-xs leading-relaxed text-muted">
+        Privacy: saved searches (including route coordinates) are anonymous, isolated to this browser session,
+        never linked to your name, email, or phone, and automatically purged after 30 days.
+        &ldquo;Remove&rdquo; hides a search from this browser view immediately.
       </p>
     </div>
   )
