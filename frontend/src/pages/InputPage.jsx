@@ -3,17 +3,19 @@
  *
  * - Calm, light-theme mobile-first layout designed for first-time Indian EV buyers
  * - Hero with tagline, one-line promise, and three plain-language trust points
- * - Autocomplete / debounced location suggestions with 44px+ touch targets
- * - Auto-geocode on submit if user didn't click Locate
+ * - Modular GeocodeInput (keyboard-navigable autocomplete) and FineTuneSection
+ * - Auto-geocode on submit if user didn't click Find
  * - Pre-submit inline validation (icon + text, never colour alone)
  * - Optional lazy-loaded PickOnMap coordinate picker
- * - Progressive disclosure: driving style, passengers, AC, luggage, reserve, wind override under "Fine-tune"
  * - Navigates to /results/:scanId on success
  */
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { geocode, getEVModels, recommend } from '../api/client'
 import { formatApiError } from '../api/errors'
+import FineTuneSection from '../components/FineTuneSection'
+import GeocodeInput from '../components/GeocodeInput'
+import { AlertIcon, CheckIcon, MapPinIcon } from '../components/Icons'
 import { ChartSkeleton } from '../components/Skeletons'
 
 const PickOnMap = lazy(() => import('../components/PickOnMap'))
@@ -26,246 +28,6 @@ const BODY_TYPES = [
   { value: 'suv', label: 'SUV' },
   { value: 'mpv', label: 'MPV' },
 ]
-
-const STYLES = [
-  { value: 'calm', label: 'Calm', hint: 'Smooth, unhurried' },
-  { value: 'normal', label: 'Normal', hint: 'Everyday traffic' },
-  { value: 'aggressive', label: 'Spirited', hint: 'Quick overtakes' },
-]
-
-const QUICK_CITIES = [
-  'Pune, Maharashtra',
-  'Mumbai, Maharashtra',
-  'Bengaluru, Karnataka',
-  'Delhi',
-  'Hyderabad, Telangana',
-  'Chennai, Tamil Nadu',
-  'Ahmedabad, Gujarat',
-  'Kolkata, West Bengal',
-  'Jaipur, Rajasthan',
-  'Kochi, Kerala',
-]
-
-function CheckIcon({ className = 'h-4 w-4' }) {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true" className={className}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 10.5l3.5 3.5 7.5-8" />
-    </svg>
-  )
-}
-
-function AlertIcon({ className = 'h-4 w-4' }) {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className={className}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M10 6.5v4.5m0 3h.01M8.6 3.5 2.4 14.2a1.6 1.6 0 0 0 1.4 2.4h12.4a1.6 1.6 0 0 0 1.4-2.4L11.4 3.5a1.6 1.6 0 0 0-2.8 0Z" />
-    </svg>
-  )
-}
-
-function MapPinIcon({ className = 'h-4 w-4' }) {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true" className={className}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M10 17.5s6-4.7 6-9.5a6 6 0 1 0-12 0c0 4.8 6 9.5 6 9.5Z" />
-      <circle cx="10" cy="8" r="2" />
-    </svg>
-  )
-}
-
-function ChevronIcon({ open }) {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      aria-hidden="true"
-      className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`}
-    >
-      <path strokeLinecap="round" strokeLinejoin="round" d="M5 7.5l5 5 5-5" />
-    </svg>
-  )
-}
-
-function GeocodeInput({ id, label, value, query, onQueryChange, onChange, placeholder }) {
-  const [status, setStatus] = useState('idle') // idle | loading | ok | error
-  const [msg, setMsg] = useState('')
-  const [suggestions, setSuggestions] = useState([])
-  const [showList, setShowList] = useState(false)
-  const timerRef = useRef(null)
-
-  const hasCoord = value?.lat != null && value?.lon != null
-  const displayStatus = hasCoord ? 'ok' : status
-  const displayMsg = hasCoord ? `Pin saved (${value.lat.toFixed(3)}, ${value.lon.toFixed(3)})` : msg
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current)
-    }
-  }, [])
-
-  const runSuggestions = (text) => {
-    const trimmed = text.trim()
-    if (timerRef.current) clearTimeout(timerRef.current)
-
-    if (trimmed.length < 2) {
-      setSuggestions([])
-      return
-    }
-
-    const localMatches = QUICK_CITIES
-      .filter((c) => c.toLowerCase().includes(trimmed.toLowerCase()))
-      .slice(0, 4)
-      .map((name) => ({ label: name, resolved: null }))
-    setSuggestions(localMatches)
-
-    if (trimmed.length >= 3) {
-      timerRef.current = setTimeout(async () => {
-        try {
-          const data = await geocode(trimmed)
-          const liveItem = {
-            label: `${trimmed}`,
-            sub: `${data.lat.toFixed(3)}, ${data.lon.toFixed(3)}`,
-            resolved: { place: trimmed, lat: data.lat, lon: data.lon },
-          }
-          setSuggestions((prev) =>
-            [liveItem, ...prev.filter((p) => p.label.toLowerCase() !== trimmed.toLowerCase())].slice(0, 5)
-          )
-        } catch {
-          // ignore background suggestion miss
-        }
-      }, 450)
-    }
-  }
-
-  const lookup = async (overridePlace) => {
-    const target = (overridePlace ?? query).trim()
-    if (!target) return
-    setShowList(false)
-    setStatus('loading')
-    setMsg('')
-    try {
-      const data = await geocode(target)
-      onChange({ place: target, lat: data.lat, lon: data.lon })
-      setStatus('ok')
-      setMsg(`Pin saved (${data.lat.toFixed(3)}, ${data.lon.toFixed(3)})`)
-    } catch (err) {
-      setStatus('error')
-      setMsg(formatApiError(err, 'Could not find that place. Try a nearby landmark or pick on the map.'))
-    }
-  }
-
-  const selectSuggestion = (item) => {
-    setShowList(false)
-    if (item.resolved) {
-      onQueryChange(item.resolved.place)
-      onChange(item.resolved)
-      setStatus('ok')
-      setMsg(`Pin saved (${item.resolved.lat.toFixed(3)}, ${item.resolved.lon.toFixed(3)})`)
-    } else {
-      onQueryChange(item.label)
-      lookup(item.label)
-    }
-  }
-
-  const handleKey = (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      lookup()
-    } else if (e.key === 'Escape') {
-      setShowList(false)
-    }
-  }
-
-  return (
-    <div className="relative">
-      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-ink">
-        {label}
-      </label>
-      <div className="flex gap-2">
-        <input
-          id={id}
-          type="text"
-          value={query}
-          onFocus={() => query.trim().length >= 2 && setShowList(true)}
-          onBlur={() => setTimeout(() => setShowList(false), 160)}
-          onChange={(e) => {
-            const next = e.target.value
-            onQueryChange(next)
-            onChange(null)
-            setStatus('idle')
-            setMsg('')
-            setShowList(true)
-            runSuggestions(next)
-          }}
-          onKeyDown={handleKey}
-          placeholder={placeholder}
-          autoComplete="off"
-          aria-autocomplete="list"
-          aria-expanded={showList && suggestions.length > 0}
-          aria-invalid={displayStatus === 'error' ? 'true' : undefined}
-          className={`min-h-[48px] flex-1 min-w-0 rounded-control border bg-surface px-3.5 text-base text-ink placeholder:text-muted/70 transition ${
-            displayStatus === 'error'
-              ? 'border-danger focus:border-danger'
-              : displayStatus === 'ok'
-                ? 'border-accent'
-                : 'border-line hover:border-muted/50 focus:border-accent'
-          }`}
-        />
-        <button
-          type="button"
-          onClick={() => lookup()}
-          disabled={status === 'loading' || !query.trim()}
-          className="inline-flex min-h-[48px] shrink-0 items-center justify-center rounded-control border border-line bg-ground px-4 text-sm font-medium text-ink transition hover:border-accent hover:bg-accent-tint hover:text-accent-deep disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {status === 'loading' ? 'Finding…' : 'Find'}
-        </button>
-      </div>
-
-      {showList && suggestions.length > 0 && (
-        <ul
-          role="listbox"
-          aria-label={`${label} suggestions`}
-          className="absolute left-0 right-0 z-30 mt-1.5 overflow-hidden rounded-control border border-line bg-surface shadow-sm"
-        >
-          {suggestions.map((s, idx) => (
-            <li key={`${s.label}-${idx}`} className="border-b border-line/60 last:border-b-0">
-              <button
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault()
-                  selectSuggestion(s)
-                }}
-                className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-sm text-ink transition hover:bg-accent-tint hover:text-accent-deep"
-              >
-                <span className="flex items-center gap-2">
-                  <MapPinIcon className="h-4 w-4 shrink-0 text-muted" />
-                  <span>{s.label}</span>
-                </span>
-                {s.sub && <span className="shrink-0 text-xs text-muted">{s.sub}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {displayMsg && (
-        <p
-          aria-live="polite"
-          className={`mt-1.5 flex items-center gap-1.5 text-xs font-medium ${
-            displayStatus === 'ok' ? 'text-accent-deep' : 'text-danger-text'
-          }`}
-        >
-          {displayStatus === 'ok' ? (
-            <CheckIcon className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <AlertIcon className="h-3.5 w-3.5 shrink-0" />
-          )}
-          <span>{displayMsg}</span>
-        </p>
-      )}
-    </div>
-  )
-}
 
 export default function InputPage() {
   const navigate = useNavigate()
@@ -487,7 +249,7 @@ export default function InputPage() {
               type="checkbox"
               checked={roundTrip}
               onChange={(e) => setRoundTrip(e.target.checked)}
-              className="h-5 w-5 rounded accent-accent"
+              className="h-5 w-5 shrink-0 rounded accent-accent"
             />
             <span>Include the return trip (round trip)</span>
           </label>
@@ -513,12 +275,10 @@ export default function InputPage() {
 
         {/* Step 2: Budget & preferences */}
         <section className="space-y-4 rounded-card border border-line bg-surface p-4 md:p-6">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-ink">
-              Budget &amp; preferences{' '}
-              <span className="font-sans text-sm font-normal text-muted">(optional)</span>
-            </h2>
-          </div>
+          <h2 className="font-display text-lg font-semibold text-ink">
+            Budget &amp; preferences{' '}
+            <span className="font-sans text-sm font-normal text-muted">(optional)</span>
+          </h2>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
@@ -534,7 +294,7 @@ export default function InputPage() {
                 placeholder="No min"
                 value={priceMin}
                 onChange={(e) => setPriceMin(e.target.value)}
-                className="min-h-[48px] w-full rounded-control border border-line bg-surface px-3.5 text-base text-ink placeholder:text-muted/70 focus:border-accent"
+                className="min-h-[48px] w-full rounded-control border border-line bg-surface px-3.5 text-base text-ink placeholder:text-muted focus:border-accent"
               />
             </div>
             <div>
@@ -550,7 +310,7 @@ export default function InputPage() {
                 placeholder="No max"
                 value={priceMax}
                 onChange={(e) => setPriceMax(e.target.value)}
-                className="min-h-[48px] w-full rounded-control border border-line bg-surface px-3.5 text-base text-ink placeholder:text-muted/70 focus:border-accent"
+                className="min-h-[48px] w-full rounded-control border border-line bg-surface px-3.5 text-base text-ink placeholder:text-muted focus:border-accent"
               />
             </div>
           </div>
@@ -582,7 +342,6 @@ export default function InputPage() {
             </select>
           </div>
 
-          {/* Home charging toggle (guidance only) */}
           <div className="space-y-1.5">
             <span id="home-charging-label" className="block text-sm font-medium text-ink">
               Can you charge at home or work?
@@ -614,143 +373,23 @@ export default function InputPage() {
         </section>
 
         {/* Step 3: Progressive disclosure ("Fine-tune") */}
-        <section className="rounded-card border border-line bg-surface">
-          <button
-            type="button"
-            onClick={() => setShowFineTune((v) => !v)}
-            aria-expanded={showFineTune}
-            aria-controls="fine-tune-panel"
-            className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left md:px-6"
-          >
-            <div>
-              <span className="font-display text-base font-semibold text-ink">Fine-tune</span>
-              <span className="ml-2 text-xs text-muted">
-                Driving style, AC, passengers, reserve, wind
-              </span>
-            </div>
-            <ChevronIcon open={showFineTune} />
-          </button>
+        <FineTuneSection
+          open={showFineTune}
+          onToggle={() => setShowFineTune((v) => !v)}
+          drivingStyle={drivingStyle}
+          onDrivingStyleChange={setDrivingStyle}
+          numPassengers={numPassengers}
+          onNumPassengersChange={setNumPassengers}
+          luggageKg={luggageKg}
+          onLuggageKgChange={setLuggageKg}
+          reservePct={reservePct}
+          onReservePctChange={setReservePct}
+          acOn={acOn}
+          onAcOnChange={setAcOn}
+          windKmh={windKmh}
+          onWindKmhChange={setWindKmh}
+        />
 
-          {showFineTune && (
-            <div id="fine-tune-panel" className="space-y-5 border-t border-line px-4 py-5 md:px-6">
-              <div>
-                <span id="driving-style-label" className="mb-2 block text-sm font-medium text-ink">
-                  Driving style
-                </span>
-                <div role="group" aria-labelledby="driving-style-label" className="grid grid-cols-3 gap-2">
-                  {STYLES.map((s) => (
-                    <button
-                      key={s.value}
-                      type="button"
-                      aria-pressed={drivingStyle === s.value}
-                      onClick={() => setDrivingStyle(s.value)}
-                      className={`min-h-[48px] rounded-control border px-2 py-2 text-center transition ${
-                        drivingStyle === s.value
-                          ? 'border-accent bg-accent-tint text-accent-deep'
-                          : 'border-line bg-surface text-ink hover:bg-ground'
-                      }`}
-                    >
-                      <span className="block text-sm font-semibold">{s.label}</span>
-                      <span className="block text-xs text-muted">{s.hint}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="passengers-range" className="flex justify-between text-sm font-medium text-ink">
-                  <span>People in the car</span>
-                  <span className="text-accent-deep">{numPassengers}</span>
-                </label>
-                <input
-                  id="passengers-range"
-                  type="range"
-                  min={1}
-                  max={7}
-                  value={numPassengers}
-                  onChange={(e) => setNumPassengers(Number(e.target.value))}
-                  className="mt-2 h-8 w-full cursor-pointer accent-accent"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="luggage-range" className="flex justify-between text-sm font-medium text-ink">
-                  <span>Boot luggage</span>
-                  <span className="text-accent-deep">{luggageKg} kg</span>
-                </label>
-                <input
-                  id="luggage-range"
-                  type="range"
-                  min={0}
-                  max={150}
-                  step={10}
-                  value={luggageKg}
-                  onChange={(e) => setLuggageKg(Number(e.target.value))}
-                  className="mt-2 h-8 w-full cursor-pointer accent-accent"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="reserve-range" className="flex justify-between text-sm font-medium text-ink">
-                  <span>Safety buffer at arrival</span>
-                  <span className="text-accent-deep">{reservePct}%</span>
-                </label>
-                <input
-                  id="reserve-range"
-                  type="range"
-                  min={5}
-                  max={20}
-                  step={5}
-                  value={reservePct}
-                  onChange={(e) => setReservePct(Number(e.target.value))}
-                  className="mt-2 h-8 w-full cursor-pointer accent-accent"
-                />
-                <p className="mt-1 text-xs text-muted">
-                  We require {reservePct}% extra range above your trip distance so you don&apos;t roll in near 0%.
-                </p>
-              </div>
-
-              <label
-                htmlFor="ac-checkbox"
-                className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-control border border-line bg-ground px-3.5 py-2 text-sm font-medium text-ink"
-              >
-                <input
-                  id="ac-checkbox"
-                  type="checkbox"
-                  checked={acOn}
-                  onChange={(e) => setAcOn(e.target.checked)}
-                  className="h-5 w-5 rounded accent-accent"
-                />
-                <span>Air conditioning on (recommended for most Indian cities)</span>
-              </label>
-
-              <div>
-                <label htmlFor="wind-input" className="mb-1.5 block text-sm font-medium text-ink">
-                  Wind override (km/h){' '}
-                  <span className="font-normal text-muted">(optional)</span>
-                </label>
-                <input
-                  id="wind-input"
-                  type="number"
-                  inputMode="decimal"
-                  min={0}
-                  max={100}
-                  step={1}
-                  placeholder="Leave blank to use live weather"
-                  value={windKmh}
-                  onChange={(e) => setWindKmh(e.target.value)}
-                  className="min-h-[48px] w-full rounded-control border border-line bg-surface px-3.5 text-base text-ink placeholder:text-muted/70 focus:border-accent"
-                />
-              </div>
-
-              <p className="text-xs text-muted">
-                Note: time-of-day traffic jams aren&apos;t modelled because our road and weather sources only provide static route geometry and current conditions.
-              </p>
-            </div>
-          )}
-        </section>
-
-        {/* Inline error alert */}
         {error && (
           <div
             role="alert"
