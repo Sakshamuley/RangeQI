@@ -1,9 +1,9 @@
 {
-  "version": "ratio-20261214T045230Z-1a56b3fc",
-  "created_at": "2026-12-14T04:52:30.130325+00:00",
-  "git_commit": "df6ff3d",
+  "version": "ratio-20261224T125221Z-1a56b3fc",
+  "created_at": "2026-12-24T12:52:21.468014+00:00",
+  "git_commit": "8c49706",
   "ev_specs_hash": "1a56b3fc6668cee9cf0d47e7a0245cfb2525d10863b416aae50c10ff594a8d5a",
-  "calibrated_params_hash": "fa61a64d770f9b580dd6fc82518318d37d0abe48d71cec63f071d074de08cfbf",
+  "calibrated_params_hash": "e90afeccf82315f8c9166d961c1357da0f3bb6eafe384b16008122b70017f777",
   "training_row_count": 4800,
   "ml_target": "ratio"
 }

@@ -1,7 +1,7 @@
 {
   "p_aux_kw": 0.1,
-  "eta_regen": 0.127658,
-  "calibration_rmse_wh_per_km": 10.544059,
+  "eta_regen": 0.266139,
+  "calibration_rmse_wh_per_km": 10.5441,
   "search_bounds": {
     "p_aux_kw": [
       0.1,
@@ -14,14 +14,14 @@
   },
   "fitted_on_bound": true,
   "structural_bound_note": "p_aux_kw is at its physical lower bound (0.1 kW = minimum realistic 12V always-on electronics). The physics model structurally under-predicts real-world consumption for all 5 calibration cases by 15-40% at prior nominals. The two-parameter calibration cannot fully correct this. RMSE improved from ~13.7 Wh/km (old fit) to current value. See residual_diagnostics in validation_results.json.",
-  "bootstrap_p_aux_std": 0.377104,
-  "bootstrap_eta_regen_std": 0.086878,
-  "bootstrap_p_aux_mean": 0.208359,
-  "bootstrap_eta_regen_mean": 0.159126,
+  "bootstrap_p_aux_std": 0.284396,
+  "bootstrap_eta_regen_std": 0.134194,
+  "bootstrap_p_aux_mean": 0.195498,
+  "bootstrap_eta_regen_mean": 0.325327,
   "bootstrap_p_aux_p5": 0.1,
-  "bootstrap_p_aux_p95": 0.945275,
-  "bootstrap_eta_regen_p5": 0.091545,
-  "bootstrap_eta_regen_p95": 0.30589,
+  "bootstrap_p_aux_p95": 0.938001,
+  "bootstrap_eta_regen_p5": 0.190894,
+  "bootstrap_eta_regen_p95": 0.638376,
   "bootstrap_n": 1000,
   "bootstrap_seed": 42,
   "n_calib_cases": 5,
@@ -40,1239 +40,1239 @@
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 13.1121
+      "rmse_wh_per_km": 14.817
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 10.9025
+      "rmse_wh_per_km": 13.2374
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 10.7818
+      "rmse_wh_per_km": 11.9375
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 12.8093
+      "rmse_wh_per_km": 11.0164
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 16.1974
+      "rmse_wh_per_km": 10.5734
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 20.2751
+      "rmse_wh_per_km": 10.6684
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 24.7032
+      "rmse_wh_per_km": 11.288
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 29.3235
+      "rmse_wh_per_km": 12.3531
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 34.0576
+      "rmse_wh_per_km": 13.7612
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 38.8643
+      "rmse_wh_per_km": 15.4182
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 43.7193
+      "rmse_wh_per_km": 17.2526
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 48.6086
+      "rmse_wh_per_km": 19.2138
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 53.5222
+      "rmse_wh_per_km": 21.2665
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 58.4543
+      "rmse_wh_per_km": 23.3867
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 63.4008
+      "rmse_wh_per_km": 25.5578
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 68.358
+      "rmse_wh_per_km": 27.7678
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 73.3243
+      "rmse_wh_per_km": 30.008
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 78.2978
+      "rmse_wh_per_km": 32.2719
     },
     {
       "p_aux_kw": 0.1,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 83.2769
+      "rmse_wh_per_km": 34.5554
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 16.9501
+      "rmse_wh_per_km": 18.9791
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 13.6265
+      "rmse_wh_per_km": 17.1063
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 11.5981
+      "rmse_wh_per_km": 15.383
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 11.567
+      "rmse_wh_per_km": 13.8644
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 13.5469
+      "rmse_wh_per_km": 12.6254
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 16.843
+      "rmse_wh_per_km": 11.7537
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 20.84
+      "rmse_wh_per_km": 11.3355
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 25.2065
+      "rmse_wh_per_km": 11.4199
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 29.7806
+      "rmse_wh_per_km": 11.9963
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 34.4793
+      "rmse_wh_per_km": 12.9998
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 39.2586
+      "rmse_wh_per_km": 14.3409
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 44.0918
+      "rmse_wh_per_km": 15.9347
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 48.963
+      "rmse_wh_per_km": 17.7129
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 53.862
+      "rmse_wh_per_km": 19.6254
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 58.7818
+      "rmse_wh_per_km": 21.637
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 63.7176
+      "rmse_wh_per_km": 23.722
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 68.6661
+      "rmse_wh_per_km": 25.8632
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 73.6243
+      "rmse_wh_per_km": 28.0472
     },
     {
       "p_aux_kw": 0.3417,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 78.5907
+      "rmse_wh_per_km": 30.2649
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 21.2586
+      "rmse_wh_per_km": 23.4547
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 17.3714
+      "rmse_wh_per_km": 21.431
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 14.2142
+      "rmse_wh_per_km": 19.4943
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 12.36
+      "rmse_wh_per_km": 17.6734
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 12.4072
+      "rmse_wh_per_km": 16.0082
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 14.3373
+      "rmse_wh_per_km": 14.5515
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 17.5391
+      "rmse_wh_per_km": 13.3725
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 21.4505
+      "rmse_wh_per_km": 12.5489
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 25.7504
+      "rmse_wh_per_km": 12.1539
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 30.2735
+      "rmse_wh_per_km": 12.2283
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 34.9334
+      "rmse_wh_per_km": 12.7648
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 39.6815
+      "rmse_wh_per_km": 13.7084
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 44.49
+      "rmse_wh_per_km": 14.983
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 49.3412
+      "rmse_wh_per_km": 16.5118
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 54.2235
+      "rmse_wh_per_km": 18.2309
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 59.1291
+      "rmse_wh_per_km": 20.0918
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 64.0531
+      "rmse_wh_per_km": 22.0586
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 68.9909
+      "rmse_wh_per_km": 24.1054
     },
     {
       "p_aux_kw": 0.5833,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 73.9405
+      "rmse_wh_per_km": 26.213
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 25.8035
+      "rmse_wh_per_km": 28.0945
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 21.6127
+      "rmse_wh_per_km": 25.9846
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 17.856
+      "rmse_wh_per_km": 23.9306
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 14.8661
+      "rmse_wh_per_km": 21.9485
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 13.1762
+      "rmse_wh_per_km": 20.0593
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 13.2921
+      "rmse_wh_per_km": 18.2922
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 15.1721
+      "rmse_wh_per_km": 16.6857
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 18.2797
+      "rmse_wh_per_km": 15.2906
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 22.1032
+      "rmse_wh_per_km": 14.1695
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 26.3324
+      "rmse_wh_per_km": 13.3914
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 30.8009
+      "rmse_wh_per_km": 13.0179
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 35.4179
+      "rmse_wh_per_km": 13.0838
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 40.1327
+      "rmse_wh_per_km": 13.5827
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 44.9139
+      "rmse_wh_per_km": 14.47
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 49.7426
+      "rmse_wh_per_km": 15.6794
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 54.6066
+      "rmse_wh_per_km": 17.1433
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 59.4964
+      "rmse_wh_per_km": 18.8021
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 64.4069
+      "rmse_wh_per_km": 20.6092
     },
     {
       "p_aux_kw": 0.825,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 69.3335
+      "rmse_wh_per_km": 22.5286
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 30.4792
+      "rmse_wh_per_km": 32.8289
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 26.1096
+      "rmse_wh_per_km": 30.6654
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 22.0196
+      "rmse_wh_per_km": 28.5409
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 18.3981
+      "rmse_wh_per_km": 26.4649
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 15.5743
+      "rmse_wh_per_km": 24.449
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 14.0381
+      "rmse_wh_per_km": 22.5105
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 14.2134
+      "rmse_wh_per_km": 20.6701
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 16.0446
+      "rmse_wh_per_km": 18.9576
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 19.0598
+      "rmse_wh_per_km": 17.4095
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 22.7942
+      "rmse_wh_per_km": 16.0744
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 26.9503
+      "rmse_wh_per_km": 15.0085
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 31.361
+      "rmse_wh_per_km": 14.2728
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 35.9326
+      "rmse_wh_per_km": 13.9194
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 40.6106
+      "rmse_wh_per_km": 13.9775
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 45.3626
+      "rmse_wh_per_km": 14.4421
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 50.167
+      "rmse_wh_per_km": 15.2761
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 55.0104
+      "rmse_wh_per_km": 16.4233
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 59.8835
+      "rmse_wh_per_km": 17.8235
     },
     {
       "p_aux_kw": 1.0667,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 64.779
+      "rmse_wh_per_km": 19.4217
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 35.2332
+      "rmse_wh_per_km": 37.6223
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 30.7495
+      "rmse_wh_per_km": 35.4231
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 26.4607
+      "rmse_wh_per_km": 33.2528
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 22.4774
+      "rmse_wh_per_km": 31.1171
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 18.9936
+      "rmse_wh_per_km": 29.0241
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 16.3313
+      "rmse_wh_per_km": 26.9832
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 14.9372
+      "rmse_wh_per_km": 25.0073
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 15.1648
+      "rmse_wh_per_km": 23.1134
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 16.949
+      "rmse_wh_per_km": 21.3231
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 19.8748
+      "rmse_wh_per_km": 19.6648
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 23.5202
+      "rmse_wh_per_km": 18.1741
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 27.6015
+      "rmse_wh_per_km": 16.8967
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 31.9518
+      "rmse_wh_per_km": 15.8828
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 36.4753
+      "rmse_wh_per_km": 15.1863
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 41.1147
+      "rmse_wh_per_km": 14.8514
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 45.8349
+      "rmse_wh_per_km": 14.9025
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 50.6135
+      "rmse_wh_per_km": 15.3358
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 55.4349
+      "rmse_wh_per_km": 16.1206
     },
     {
       "p_aux_kw": 1.3083,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 60.289
+      "rmse_wh_per_km": 17.2087
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 40.0381
+      "rmse_wh_per_km": 42.4546
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 35.4776
+      "rmse_wh_per_km": 40.2304
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 31.0602
+      "rmse_wh_per_km": 38.0286
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 26.8561
+      "rmse_wh_per_km": 35.8529
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 22.9828
+      "rmse_wh_per_km": 33.7088
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 19.6372
+      "rmse_wh_per_km": 31.6024
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 17.1311
+      "rmse_wh_per_km": 29.5422
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 15.8674
+      "rmse_wh_per_km": 27.5377
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 16.1406
+      "rmse_wh_per_km": 25.6028
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 17.8805
+      "rmse_wh_per_km": 23.7544
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 20.7209
+      "rmse_wh_per_km": 22.0139
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 24.2783
+      "rmse_wh_per_km": 20.4092
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 28.2833
+      "rmse_wh_per_km": 18.9748
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 32.572
+      "rmse_wh_per_km": 17.752
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 37.0453
+      "rmse_wh_per_km": 16.7871
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 41.6438
+      "rmse_wh_per_km": 16.1264
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 46.3307
+      "rmse_wh_per_km": 15.8084
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 51.0812
+      "rmse_wh_per_km": 15.8531
     },
     {
       "p_aux_kw": 1.55,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 55.8794
+      "rmse_wh_per_km": 16.2583
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 44.8772
+      "rmse_wh_per_km": 47.3138
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 40.2621
+      "rmse_wh_per_km": 45.0717
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 35.7571
+      "rmse_wh_per_km": 42.8469
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 31.4088
+      "rmse_wh_per_km": 40.643
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 27.2933
+      "rmse_wh_per_km": 38.4634
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 23.5326
+      "rmse_wh_per_km": 36.3125
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 20.3245
+      "rmse_wh_per_km": 34.196
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 17.9675
+      "rmse_wh_per_km": 32.1198
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 16.8233
+      "rmse_wh_per_km": 30.0933
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 17.1364
+      "rmse_wh_per_km": 28.1264
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 18.8346
+      "rmse_wh_per_km": 26.2333
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 21.5933
+      "rmse_wh_per_km": 24.4301
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 25.0651
+      "rmse_wh_per_km": 22.7395
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 28.9945
+      "rmse_wh_per_km": 21.1874
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 33.2197
+      "rmse_wh_per_km": 19.8069
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 37.6414
+      "rmse_wh_per_km": 18.6362
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 42.1975
+      "rmse_wh_per_km": 17.7166
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 46.849
+      "rmse_wh_per_km": 17.089
     },
     {
       "p_aux_kw": 1.7917,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 51.5704
+      "rmse_wh_per_km": 16.7861
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 49.7409
+      "rmse_wh_per_km": 52.1927
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 45.0853
+      "rmse_wh_per_km": 49.9364
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 40.5169
+      "rmse_wh_per_km": 47.695
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 36.0701
+      "rmse_wh_per_km": 45.4702
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 31.7947
+      "rmse_wh_per_km": 43.265
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 27.7707
+      "rmse_wh_per_km": 41.0822
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 24.1236
+      "rmse_wh_per_km": 38.9261
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 21.0508
+      "rmse_wh_per_km": 36.8009
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 18.8356
+      "rmse_wh_per_km": 34.7124
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 17.8007
+      "rmse_wh_per_km": 32.6677
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 18.1493
+      "rmse_wh_per_km": 30.6758
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 19.8086
+      "rmse_wh_per_km": 28.7472
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 22.4902
+      "rmse_wh_per_km": 26.8958
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 25.878
+      "rmse_wh_per_km": 25.1383
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 29.7322
+      "rmse_wh_per_km": 23.4964
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 33.8933
+      "rmse_wh_per_km": 21.9955
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 38.2618
+      "rmse_wh_per_km": 20.6669
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 42.7742
+      "rmse_wh_per_km": 19.545
     },
     {
       "p_aux_kw": 2.0333,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 47.3891
+      "rmse_wh_per_km": 18.6677
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 54.6225
+      "rmse_wh_per_km": 57.0859
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 49.9358
+      "rmse_wh_per_km": 54.8187
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 45.3208
+      "rmse_wh_per_km": 52.5642
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 40.8024
+      "rmse_wh_per_km": 50.3236
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 36.4162
+      "rmse_wh_per_km": 48.0993
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 32.2162
+      "rmse_wh_per_km": 45.8931
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 28.2855
+      "rmse_wh_per_km": 43.7078
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 24.7532
+      "rmse_wh_per_km": 41.5475
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 21.813
+      "rmse_wh_per_km": 39.4152
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 19.7317
+      "rmse_wh_per_km": 37.3167
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 18.7967
+      "rmse_wh_per_km": 35.2572
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 19.1768
+      "rmse_wh_per_km": 33.2448
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 20.7994
+      "rmse_wh_per_km": 31.2878
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 23.4079
+      "rmse_wh_per_km": 29.3977
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 26.7152
+      "rmse_wh_per_km": 27.5881
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 30.4945
+      "rmse_wh_per_km": 25.8759
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 34.5915
+      "rmse_wh_per_km": 24.2818
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 38.906
+      "rmse_wh_per_km": 22.8305
     },
     {
       "p_aux_kw": 2.275,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 43.3729
+      "rmse_wh_per_km": 21.5509
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 59.5174
+      "rmse_wh_per_km": 61.9903
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 54.8062
+      "rmse_wh_per_km": 59.7146
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 50.1555
+      "rmse_wh_per_km": 57.4497
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 45.5838
+      "rmse_wh_per_km": 55.1967
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 41.1172
+      "rmse_wh_per_km": 52.9571
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 36.7943
+      "rmse_wh_per_km": 50.733
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 32.6722
+      "rmse_wh_per_km": 48.5261
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 28.8367
+      "rmse_wh_per_km": 46.3392
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 25.4182
+      "rmse_wh_per_km": 44.175
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 22.6067
+      "rmse_wh_per_km": 42.0375
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 20.6518
+      "rmse_wh_per_km": 39.9301
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 19.8082
+      "rmse_wh_per_km": 37.859
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 20.216
+      "rmse_wh_per_km": 35.8292
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 21.805
+      "rmse_wh_per_km": 33.8493
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 24.3448
+      "rmse_wh_per_km": 31.9277
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 27.5739
+      "rmse_wh_per_km": 30.0763
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 31.2799
+      "rmse_wh_per_km": 28.3084
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 35.3126
+      "rmse_wh_per_km": 26.6406
     },
     {
       "p_aux_kw": 2.5167,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 39.5724
+      "rmse_wh_per_km": 25.0932
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 64.4222
+      "rmse_wh_per_km": 66.9033
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 59.6918
+      "rmse_wh_per_km": 64.6207
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 55.0129
+      "rmse_wh_per_km": 62.3472
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 50.3999
+      "rmse_wh_per_km": 60.0843
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 45.8733
+      "rmse_wh_per_km": 57.8328
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 41.4609
+      "rmse_wh_per_km": 55.5946
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 37.2037
+      "rmse_wh_per_km": 53.3708
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 33.1608
+      "rmse_wh_per_km": 51.1636
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 29.4215
+      "rmse_wh_per_km": 48.9753
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 26.1162
+      "rmse_wh_per_km": 46.8082
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 23.4292
+      "rmse_wh_per_km": 44.6658
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 21.5928
+      "rmse_wh_per_km": 42.5515
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 20.8331
+      "rmse_wh_per_km": 40.4699
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 21.2658
+      "rmse_wh_per_km": 38.4263
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 22.8228
+      "rmse_wh_per_km": 36.427
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 25.2981
+      "rmse_wh_per_km": 34.4799
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 28.4525
+      "rmse_wh_per_km": 32.594
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 32.0864
+      "rmse_wh_per_km": 30.7811
     },
     {
       "p_aux_kw": 2.7583,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 36.0554
+      "rmse_wh_per_km": 29.054
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.05,
-      "rmse_wh_per_km": 69.3359
+      "rmse_wh_per_km": 71.823
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.1,
-      "rmse_wh_per_km": 64.5893
+      "rmse_wh_per_km": 69.5346
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.15,
-      "rmse_wh_per_km": 59.8877
+      "rmse_wh_per_km": 67.2544
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.2,
-      "rmse_wh_per_km": 55.2424
+      "rmse_wh_per_km": 64.9834
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.25,
-      "rmse_wh_per_km": 50.6693
+      "rmse_wh_per_km": 62.7222
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.3,
-      "rmse_wh_per_km": 46.1895
+      "rmse_wh_per_km": 60.4726
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.35,
-      "rmse_wh_per_km": 41.8331
+      "rmse_wh_per_km": 58.2354
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.4,
-      "rmse_wh_per_km": 37.643
+      "rmse_wh_per_km": 56.0122
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.45,
-      "rmse_wh_per_km": 33.6813
+      "rmse_wh_per_km": 53.8048
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.5,
-      "rmse_wh_per_km": 30.0384
+      "rmse_wh_per_km": 51.6151
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.55,
-      "rmse_wh_per_km": 26.8445
+      "rmse_wh_per_km": 49.4458
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.6,
-      "rmse_wh_per_km": 24.2774
+      "rmse_wh_per_km": 47.2993
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.65,
-      "rmse_wh_per_km": 22.5523
+      "rmse_wh_per_km": 45.1791
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.7,
-      "rmse_wh_per_km": 21.8691
+      "rmse_wh_per_km": 43.0887
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.75,
-      "rmse_wh_per_km": 22.3241
+      "rmse_wh_per_km": 41.0333
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.8,
-      "rmse_wh_per_km": 23.8521
+      "rmse_wh_per_km": 39.0179
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.85,
-      "rmse_wh_per_km": 26.2663
+      "rmse_wh_per_km": 37.0492
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.9,
-      "rmse_wh_per_km": 29.3491
+      "rmse_wh_per_km": 35.1352
     },
     {
       "p_aux_kw": 3.0,
       "eta_regen": 0.95,
-      "rmse_wh_per_km": 32.9129
+      "rmse_wh_per_km": 33.2849
     }
   ],
-  "timestamp": "2026-12-14T05:07:04.207267+00:00",
+  "timestamp": "2026-12-24T12:47:01.198729+00:00",
   "source_note": "Calibrated on 5 cases (Autocar India Apr 2026) using grid search (13x19) + Nelder-Mead local refinement. Bootstrap uncertainties from 1,000 resamples (seed=42). Single source of truth for all consumers (predict.py, recommend_service.py, data_gen.py)."
 }

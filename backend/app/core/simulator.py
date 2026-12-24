@@ -207,8 +207,10 @@ def simulate_energy(
             0.5 * total_mass_kg * seg_v_mps ** 2 * cfg.inertia_factor * accel_factor
         )
         seg_ke_J = spk * seg_km * ke_per_stop_J
+        # Battery supplies full kinetic energy / eta_drive on acceleration;
+        # regenerative braking returns kinetic energy * eta_regen on deceleration.
         J_regen -= seg_ke_J * cfg.eta_regen
-        J_inertia += seg_ke_J * (1.0 - cfg.eta_regen) / cfg.eta_drive
+        J_inertia += seg_ke_J / cfg.eta_drive
 
     distance_km = max(total_distance_m / 1000.0, 1e-6)
 

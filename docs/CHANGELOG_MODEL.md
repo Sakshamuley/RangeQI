@@ -114,4 +114,25 @@ Note: `simulator.py` still contains the double-counted stop-and-go regen term pe
 - Shifting `Crr` is **exact linear collinearity** with `eta_regen` on the fixed-speed benchmark because both rolling resistance and stop-and-go kinetic energy scale linearly with vehicle mass (`m`): all-16 MAE/MAPE/ρ are bit-for-bit identical across `Crr = 0.011–0.0165`.
 - Biggest individual test-set residual outliers are `MG Windsor EV` (`+33.33 Wh/km`, assumed `Cd=0.34, A=2.55`) and `Hyundai Creta Electric LR` (`+19.58 Wh/km`, published `Cd=0.28`, assumed `A=2.40`).
 
-No bounds were widened, and no files in `backend/data/*.json` were modified.
+No bounds were widened, and no files in `backend/data/*.json` were modified during the experiment phase.
+
+### Applied: `fix_stop_regen` in `backend/app/core/simulator.py` + `python -m app.cli all`
+
+Applied true energy conservation for stop-and-go events (`J_regen -= seg_ke_J * cfg.eta_regen`, `J_inertia += seg_ke_J / cfg.eta_drive`) and regenerated all artifacts via `python -m app.cli all` (model version `ratio-20261224T125221Z-1a56b3fc`, `calibrated_params_hash = e90afecc`).
+
+| Metric | Before (double-counted) | After (`fix_stop_regen`) |
+|---|---:|---:|
+| `p_aux_kw` (bootstrap std) | 0.1000 kW (0.3771) | 0.1000 kW (0.2844) |
+| `eta_regen` (bootstrap std) | 0.1277 (0.0869) | **0.2661** (0.1342) |
+| Calibration RMSE (`n=5`) | 10.5441 Wh/km | 10.5441 Wh/km |
+| All-16 physics MAE / MAPE / ρ | 12.246 / 9.129% / 0.7412 | **12.244** / 9.129% / 0.7412 |
+| LOO out-of-sample MAE / MAPE / ρ (`n=16`) | 13.788 / 10.355% / 0.7412 | 13.915 / 10.380% / 0.7412 |
+| MC band coverage, all-16 (mean width) | 14/16, 87.50% (43.44 Wh/km) | 13/16, 81.25% (**41.54 Wh/km**) |
+| MC band coverage, 5-case test `n=11` (width) | 9/11, 81.82% (44.7 Wh/km) | 9/11, 81.82% (**42.73 Wh/km**) |
+| MC band coverage, LOO `n=16` (width) | 14/16, 87.50% (45.3 Wh/km) | 13/16, 81.25% (**42.37 Wh/km**) |
+| Road-test `monte_carlo_band` MAE / MAPE / ρ | 11.852 / 8.988% / 0.7529 | **11.822 / 8.951%** / 0.7529 |
+| Road-test `ml_ratio` MAE / MAPE / ρ / Cov (width) | 12.091 / 9.094% / 0.7412 / 87.5% (49.28) | **12.088 / 9.087%** / 0.7412 / 87.5% (**45.90**) |
+| Simulated OOF `ml_ratio` `p50` MAE / RMSE / R² | 2.668 / 3.413 / 0.9937 | **2.627 / 3.355 / 0.9938** |
+| Simulated held-out post-conformal cov (width) | 79.9% | **80.56%** (44.56 Wh/km) |
+
+*Note on `cli all` ordering*: `validate` ran before `generate-data && train`, so the `ml_*_cases` entries inside `validation_results.json` logged `0/0` (stale hash warning during `validate`). The fresh `ml_ratio` road-test coverage reported by `train` in `benchmark_results.json` is **14/16 (87.50%, width 45.90 Wh/km)**.
