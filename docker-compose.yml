@@ -3,24 +3,43 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    restart: unless-stopped
     ports:
       - "8000:8000"
     environment:
       OPENWEATHER_API_KEY: "${OPENWEATHER_API_KEY:-}"
-      FRONTEND_ORIGIN: "http://localhost:8080,http://localhost:5173"
-      LOG_LEVEL: "INFO"
-      LOG_FORMAT: "json"
+      FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:8080,http://localhost:5173}"
+      OSRM_BASE_URL: "${OSRM_BASE_URL:-http://router.project-osrm.org/route/v1/driving}"
+      DATABASE_URL: "${DATABASE_URL:-sqlite:////workspace/db/rangeiq.db}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      LOG_FORMAT: "${LOG_FORMAT:-json}"
     volumes:
-      - rangeiq_db:/workspace/backend/data
+      # Mount only the SQLite directory so image updates to CSV/JSON files
+      # under /workspace/backend/data are never shadowed by a stale volume.
+      - rangeiq_db:/workspace/db
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
 
   frontend:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+    restart: unless-stopped
     ports:
       - "8080:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
 
 volumes:
   rangeiq_db:
