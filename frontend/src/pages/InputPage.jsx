@@ -27,12 +27,6 @@ const BODY_TYPES = [
   { value: 'mpv', label: 'MPV' },
 ]
 
-const RANK_MODES = [
-  { value: 'margin', label: 'Safest range cushion (recommended)' },
-  { value: 'energy', label: 'Lowest energy used on this trip' },
-  { value: 'price', label: 'Lowest price among EVs that fit' },
-]
-
 const STYLES = [
   { value: 'calm', label: 'Calm', hint: 'Smooth, unhurried' },
   { value: 'normal', label: 'Normal', hint: 'Everyday traffic' },
@@ -288,7 +282,6 @@ export default function InputPage() {
   const [bodyType, setBodyType] = useState('')
   const [priceMin, setPriceMin] = useState('')
   const [priceMax, setPriceMax] = useState('')
-  const [rankBy, setRankBy] = useState('margin')
   const [homeCharging, setHomeCharging] = useState(true)
   const [priceStats, setPriceStats] = useState(null)
 
@@ -383,7 +376,6 @@ export default function InputPage() {
           end_lat: resolvedDest.lat,
           end_lon: resolvedDest.lon,
         },
-        rank_by: rankBy,
         driving_style: drivingStyle,
         num_passengers: numPassengers,
         luggage_kg: luggageKg,
@@ -574,38 +566,20 @@ export default function InputPage() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label htmlFor="body-type-select" className="mb-1.5 block text-sm font-medium text-ink">
-                Body type
-              </label>
-              <select
-                id="body-type-select"
-                value={bodyType}
-                onChange={(e) => setBodyType(e.target.value)}
-                className="min-h-[48px] w-full rounded-control border border-line bg-surface px-3.5 text-base text-ink focus:border-accent"
-              >
-                {BODY_TYPES.map((b) => (
-                  <option key={b.value} value={b.value}>{b.label}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="rank-by-select" className="mb-1.5 block text-sm font-medium text-ink">
-                Sort top picks by
-              </label>
-              <select
-                id="rank-by-select"
-                value={rankBy}
-                onChange={(e) => setRankBy(e.target.value)}
-                className="min-h-[48px] w-full rounded-control border border-line bg-surface px-3.5 text-base text-ink focus:border-accent"
-              >
-                {RANK_MODES.map((m) => (
-                  <option key={m.value} value={m.value}>{m.label}</option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <label htmlFor="body-type-select" className="mb-1.5 block text-sm font-medium text-ink">
+              Body type
+            </label>
+            <select
+              id="body-type-select"
+              value={bodyType}
+              onChange={(e) => setBodyType(e.target.value)}
+              className="min-h-[48px] w-full rounded-control border border-line bg-surface px-3.5 text-base text-ink focus:border-accent"
+            >
+              {BODY_TYPES.map((b) => (
+                <option key={b.value} value={b.value}>{b.label}</option>
+              ))}
+            </select>
           </div>
 
           {/* Home charging toggle (guidance only) */}

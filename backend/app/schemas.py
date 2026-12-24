@@ -50,12 +50,14 @@ class RecommendRequest(BaseModel):
     """
     POST /api/recommend — find ranked EVs for a route within a price/body-type filter.
     The user does NOT pick an EV model; the system shortlists and ranks them.
+    When `rank_by` is omitted (None), the backend defaults to "price" if any
+    candidate EV has a published ex-showroom price, otherwise "energy".
     """
     route: RouteCoords
     price_min_lakh: float | None = Field(None, ge=0)
     price_max_lakh: float | None = Field(None, ge=0)
     body_type: BodyType | None = None
-    rank_by: RankBy = "margin"
+    rank_by: RankBy | None = None
     # Advanced (optional)
     driving_style: DrivingStyle = "normal"
     num_passengers: int = Field(1, ge=1, le=7)

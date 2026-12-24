@@ -17,10 +17,14 @@ import { formatApiError } from '../api/errors'
 import SuitabilityCard from '../components/SuitabilityCard'
 import VerdictBadge, { getPlainVerdict } from '../components/VerdictBadge'
 import { ChartSkeleton, ResultsSkeleton } from '../components/Skeletons'
+import {
+  RANK_OPTIONS,
+  getDefaultRankBy,
+  getRankLabel,
+  sortRecommendations,
+} from '../lib/ranking'
 
 const RouteMap = lazy(() => import('../components/RouteMap'))
-
-const VERDICT_ORDER = { Suitable: 0, Marginal: 1, 'Not suitable': 2 }
 
 function AlertIcon({ className = 'h-4 w-4' }) {
   return (
@@ -303,11 +307,11 @@ export default function ResultsPage() {
   const [electricityRate, setElectricityRate] = useState(8)
   const [petrolPrice, setPetrolPrice] = useState(105)
 
-  // Filters & compare
+  // Filters, unified ranking & compare
   const [verdictFilter, setVerdictFilter] = useState('All')
   const [maxPrice, setMaxPrice] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
-  const [sortBy, setSortBy] = useState('default')
+  const [rankByOverride, setRankByOverride] = useState(null)
   const [compareIds, setCompareIds] = useState([])
 
   useEffect(() => {
@@ -347,9 +351,23 @@ export default function ResultsPage() {
   const data = navMatched ? navResult : fetchedData
   const isLoading = !navMatched && Boolean(scanId) && loading
   const recommendations = useMemo(() => data?.recommendations ?? [], [data])
+  const hasPublishedPrice = useMemo(
+    () => recommendations.some((r) => r.ex_showroom_price_lakh != null),
+    [recommendations]
+  )
+  const defaultRankBy = useMemo(
+    () => data?.rank_by ?? getDefaultRankBy(recommendations),
+    [data?.rank_by, recommendations]
+  )
+  const rankBy = rankByOverride ?? defaultRankBy
+
+  const rankedAll = useMemo(
+    () => sortRecommendations(recommendations, rankBy),
+    [recommendations, rankBy]
+  )
 
   const filteredAndSorted = useMemo(() => {
-    let list = recommendations.filter((r) => {
+    return rankedAll.filter((r) => {
       if (verdictFilter !== 'All' && r.verdict !== verdictFilter) return false
       if (searchQuery.trim() && !r.model_name.toLowerCase().includes(searchQuery.trim().toLowerCase())) {
         return false
@@ -362,24 +380,7 @@ export default function ResultsPage() {
       }
       return true
     })
-
-    if (sortBy === 'margin') {
-      list = [...list].sort(
-        (a, b) => VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] || b.range_margin_km - a.range_margin_km
-      )
-    } else if (sortBy === 'energy') {
-      list = [...list].sort(
-        (a, b) => VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] || a.trip_energy_kwh - b.trip_energy_kwh
-      )
-    } else if (sortBy === 'price') {
-      list = [...list].sort((a, b) => {
-        const t = VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict]
-        if (t !== 0) return t
-        return (a.ex_showroom_price_lakh ?? Infinity) - (b.ex_showroom_price_lakh ?? Infinity)
-      })
-    }
-    return list
-  }, [recommendations, verdictFilter, searchQuery, maxPrice, sortBy])
+  }, [rankedAll, verdictFilter, searchQuery, maxPrice])
 
   if (isLoading) return <ResultsSkeleton />
 
@@ -454,8 +455,8 @@ export default function ResultsPage() {
     if (petrol != null) setPetrolPrice(petrol)
   }
 
-  const compareItems = recommendations.filter((r) => compareIds.includes(r.ev_model_id))
-  const top3 = recommendations.slice(0, 3)
+  const compareItems = rankedAll.filter((r) => compareIds.includes(r.ev_model_id))
+  const top3 = rankedAll.slice(0, 3)
   const restItems = filteredAndSorted
 
   const renderCard = (r, rank) => (
@@ -546,9 +547,38 @@ export default function ResultsPage() {
       {/* Top 3 verdict cards first */}
       {top3.length > 0 && (
         <section aria-label="Top picks" className="space-y-4">
-          <h2 className="font-display text-lg font-bold text-ink md:text-xl">
-            Top {top3.length} {top3.length === 1 ? 'pick' : 'picks'} for your route
-          </h2>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-bold text-ink md:text-xl">
+                Top {top3.length} {top3.length === 1 ? 'pick' : 'picks'} for your route
+              </h2>
+              <p className="text-xs text-muted">
+                Ranked by: <strong className="text-ink">{getRankLabel(rankBy)}</strong>
+              </p>
+            </div>
+            <div className="w-full sm:w-auto sm:min-w-[260px]">
+              <label htmlFor="rank-results" className="mb-1 block text-xs font-medium text-muted">
+                Rank EVs by
+              </label>
+              <select
+                id="rank-results"
+                value={rankBy}
+                onChange={(e) => setRankByOverride(e.target.value)}
+                className="min-h-[44px] w-full rounded-control border border-line bg-surface px-3 text-sm text-ink focus:border-accent"
+              >
+                {RANK_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {rankBy === 'price' && !hasPublishedPrice && (
+            <p className="rounded-control border border-caution bg-caution-tint px-3.5 py-2 text-xs font-medium text-caution-text">
+              Ex-showroom prices aren&apos;t confirmed yet for these EVs, so ties fall back to lowest energy used.
+            </p>
+          )}
           <div className="grid grid-cols-1 gap-4">
             {top3.map((rec, idx) => renderCard(rec, idx + 1))}
           </div>
@@ -574,13 +604,13 @@ export default function ResultsPage() {
         petrolPrice={petrolPrice}
       />
 
-      {/* Filter & sort bar */}
+      {/* Filter toolbar (ranking lives in one single control above Top picks) */}
       {recommendations.length > 0 && (
         <section
-          aria-label="Filter and sort EVs"
+          aria-label="Filter EVs"
           className="space-y-3 rounded-card border border-line bg-surface p-4"
         >
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor="filter-verdict" className="mb-1 block text-xs font-medium text-muted">
                 Show verdict
@@ -625,22 +655,6 @@ export default function ResultsPage() {
                 onChange={(e) => setMaxPrice(e.target.value)}
                 className="min-h-[44px] w-full rounded-control border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted/70 focus:border-accent"
               />
-            </div>
-            <div>
-              <label htmlFor="sort-results" className="mb-1 block text-xs font-medium text-muted">
-                Sort by
-              </label>
-              <select
-                id="sort-results"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                className="min-h-[44px] w-full rounded-control border border-line bg-surface px-3 text-sm text-ink focus:border-accent"
-              >
-                <option value="default">Best match</option>
-                <option value="margin">Safest range cushion</option>
-                <option value="energy">Lowest energy use</option>
-                <option value="price">Lowest price</option>
-              </select>
             </div>
           </div>
 

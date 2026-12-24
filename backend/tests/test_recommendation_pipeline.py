@@ -310,7 +310,7 @@ class TestRecommendEndpoint:
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
                    return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
-            resp = client.post("/api/recommend", json=self._base_body())
+            resp = client.post("/api/recommend", json={**self._base_body(), "rank_by": "margin"})
         recs = resp.json()["recommendations"]
         tier = {"Suitable": 0, "Marginal": 1, "Not suitable": 2}
         for i in range(len(recs) - 1):
@@ -821,6 +821,33 @@ class TestPhase6Ranking:
         assert by_energy["rank_by"] == "energy"
         energies = [r["trip_energy_kwh"] for r in by_energy["recommendations"]]
         assert energies == sorted(energies)
+
+    def test_recommend_default_rank_by_favors_price_when_present_else_energy(self, client, db):
+        """Omitting rank_by defaults to 'energy' when all prices are NULL, and 'price' once any price exists."""
+        short_route = {**MOCK_ROUTE_INFO, "distance_km": 40.0}
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=short_route)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+            no_prices = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+            }).json()
+
+            comet = db.query(EVModel).filter(EVModel.model_name == "MG Comet EV").first()
+            comet.ex_showroom_price_lakh = 8.0
+            db.commit()
+
+            with_price = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+            }).json()
+            explicit_margin = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "rank_by": "margin",
+            }).json()
+
+        assert no_prices["rank_by"] == "energy"
+        assert with_price["rank_by"] == "price"
+        assert explicit_margin["rank_by"] == "margin"
 
     def test_data_quality_notes_for_fallbacks_and_assumed_specs(self, client, db):
         """Response and EVs include structured data_quality notes for fallbacks and assumed specs."""

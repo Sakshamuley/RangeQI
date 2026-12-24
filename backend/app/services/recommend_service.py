@@ -7,9 +7,10 @@ Key rules:
     M = (R10 - Dr) / Dr; `p50_margin_km` / `p50_margin_pct` are returned separately.
   - Tie groups: EVs in the same tier whose relative P10 margins differ by less
     than TIE_MARGIN_REL (0.05 = 5% of required distance) share a `tie_group` id.
-  - `rank_by`: "margin" (default), "energy", or "price". Within Suitable, "energy"
-    sorts by trip_energy_kwh ascending and "price" by ex-showroom price ascending
-    (null last). Marginal and Not suitable keep their tiers.
+  - `rank_by`: optional on request; defaults to `"price"` when any candidate EV has a
+    published ex-showroom price, otherwise `"energy"`. Also supports `"margin"`.
+    Within Suitable, `"energy"` sorts by trip_energy_kwh ascending and `"price"` by
+    ex-showroom price ascending (null last). Marginal and Not suitable keep their tiers.
   - If no EV is Suitable, mark the three closest by margin as `is_closest=True`.
   - Per-request and per-EV `data_quality` notes surface upstream API fallbacks
     and assumed EV physics specs (Cd, frontal area, usable battery).
@@ -748,8 +749,10 @@ def recommend(
             fallback_warnings.append("No EVs match the given filters.")
 
     # ── 5. Assign tie groups then sort ────────────────────────────────────────
+    has_published_price = any(r.ex_showroom_price_lakh is not None for r in results)
+    effective_rank_by: RankBy = req.rank_by or ("price" if has_published_price else "energy")
     results = _assign_tie_groups(results, required_km=required_km)
-    results = _sort_with_tiebreak(results, rank_by=req.rank_by)
+    results = _sort_with_tiebreak(results, rank_by=effective_rank_by)
 
     # ── 6. Counts and closest EVs ─────────────────────────────────────────────
     feasible_count  = sum(1 for r in results if r.verdict == "Suitable")
@@ -790,7 +793,7 @@ def recommend(
         elevation_gain_m=round(route_info["elevation_gain_m"], 1),
         elevation_loss_m=round(route_info["elevation_loss_m"], 1),
         required_km=required_km,
-        rank_by=req.rank_by,
+        rank_by=effective_rank_by,
         round_trip=req.round_trip,
         feasible_count=feasible_count,
         marginal_count=marginal_count,
