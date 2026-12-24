@@ -136,3 +136,39 @@ Applied true energy conservation for stop-and-go events (`J_regen -= seg_ke_J * 
 | Simulated held-out post-conformal cov (width) | 79.9% | **80.56%** (44.56 Wh/km) |
 
 *Note on `cli all` ordering*: `validate` ran before `generate-data && train`, so the `ml_*_cases` entries inside `validation_results.json` logged `0/0` (stale hash warning during `validate`). The fresh `ml_ratio` road-test coverage reported by `train` in `benchmark_results.json` is **14/16 (87.50%, width 45.90 Wh/km)**.
+
+---
+
+## Step 4 — Uncertainty Skill & Double-Quantiling Fix (`backend/app/core/ml/train.py`, `backend/scripts/uncertainty_skill_check.py`)
+
+**Root cause of negative skill vs constant band**:
+- `training_data.csv` stores `p10_ratio`, `p50_ratio`, and `p90_ratio` computed from 40 Monte Carlo physics draws per trip (already trip-dependent: ratio width correlates with `e0_wh_per_km` `r=-0.476`, `elevation_gain_per_km` `r=-0.434`, `mean_gradient_mpkm` `r=-0.409`, `urban_fraction` `r=+0.280`, `avg_speed_kmh` `r=-0.278`, `headwind_mps` `r=-0.109`).
+- Previously, `train.py` fitted `HistGradientBoostingRegressor(loss="quantile", quantile=0.10/0.90)` on those pre-computed `p10`/`p90` targets (**double-quantiling** the tails to roughly `p1`–`p2` and `p98`–`p99`), inflating width ~22% (`51.83` vs true MC `42.38 Wh/km`) and forcing a negative conformal correction (`q_symmetric_widen = -0.02171`).
+
+**Fix**: Changed `_make_model` default loss from `"quantile"` to `"squared_error"` (keeping `loss="quantile"` available as an explicit argument) and logged `pre_conformal_winkler_20`, `const_ratio_winkler_20`, `winkler_skill_vs_const_ratio_pct`, and `width_r2_vs_true_mc` in `benchmark_results.json`. Retrained via `python -m app.cli train` (model version `ratio-20261224T134223Z-1a56b3fc`).
+
+### Skill Comparison vs Constant Baseline (Held-out Simulated EVs, `n = 900`)
+
+| Method | Cov | Mean Width (Wh/km) | Avg Pinball (↓) | Winkler α=0.2 (↓) | Skill vs Const Ratio | Width R² vs True MC |
+|---|---:|---:|---:|---:|---:|---:|
+| `Const Wh/km (e0 + q10/q90)` | 77.4% | 42.17 | 3.1706 | 63.413 | -0.69% | -0.001 |
+| `Const ratio (e0 * (1 + q10/q90))` | 80.1% | 46.15 | 3.1488 | 62.976 | 0.00% | -0.013 |
+| Before: double-quantiled `ml_ratio` | 86.4% | 51.83 | 3.1760 | 63.521 | **-0.87%** | **-0.550** |
+| After: `squared_error` on `p10/p50/p90_ratio` | **78.3%** | **42.32** | **3.1100** | **62.200** | **+1.23%** | **+0.486** |
+| Alt tested: `quantile` on `mc_sample_ratio` | 69.2% | 37.05 | 3.2186 | 64.372 | -2.22% | -0.088 |
+
+### Before vs After Metrics (`ml_ratio`, version `ratio-20261224T134223Z-1a56b3fc`)
+
+| Metric | Before (double-quantiled) | After (`squared_error`) |
+|---|---:|---:|
+| `p10` / `p90` CV MAE (Wh/km, `simulated`) | 5.095 / 5.540 | **3.450 / 3.806** |
+| `p50` OOF MAE / RMSE / R² (`simulated`) | 2.627 / 3.355 / 0.9938 | 2.697 / 3.440 / 0.9935 |
+| Conformal `q_symmetric_widen` | -0.02171 (shrink) | **+0.00727** (small widen) |
+| Held-out post-conformal cov (width) | 80.56% (44.56 Wh/km) | **80.44%** (44.75 Wh/km) |
+| Held-out 1-sided conservative cov | 90.89% | **90.33%** |
+| Road-test `ml_ratio` MAE / MAPE / ρ (`n=16`) | 12.088 / 9.087% / 0.7412 | **12.045 / 9.076%** / 0.7412 |
+| Road-test `ml_ratio` cov (mean width) | 14/16, 87.5% (45.90 Wh/km) | **13/16, 81.25%** (**36.67 Wh/km**) |
+| Road-test `ml_conformal` cov (mean width) | 13/16, 81.25% (39.53 Wh/km) | **13/16, 81.25%** (**38.81 Wh/km**) |
+| Road-test `monte_carlo_band` (unchanged) | 11.822 / 8.951% / 81.25% (41.54) | 11.822 / 8.951% / 81.25% (41.54) |
+
+*(Note: `p10`/`p90` pinball loss reported in `quantile_models` measures against the already-computed `p10_ratio`/`p90_ratio` targets; true out-of-sample probabilistic skill is measured by `pre_conformal_winkler_20` and `winkler_skill_vs_const_ratio_pct` against `mc_sample_wh_per_km` above.)*

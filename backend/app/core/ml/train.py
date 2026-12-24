@@ -90,7 +90,6 @@ QUANTILES = {
 }
 
 HGBR_PARAMS = dict(
-    loss="quantile",
     max_iter=300,
     learning_rate=0.05,
     max_depth=6,
@@ -114,11 +113,35 @@ def _monotonic_cst(feature_cols: list[str], mode: str) -> list[int]:
     return [1 if col in MONOTONIC_POSITIVE_ENERGY else 0 for col in feature_cols]
 
 
-def _make_model(alpha: float, monotonic_cst: list[int] | None = None) -> HistGradientBoostingRegressor:
-    params = dict(HGBR_PARAMS)
+def _make_model(
+    alpha: float,
+    monotonic_cst: list[int] | None = None,
+    loss: str = "squared_error",
+) -> HistGradientBoostingRegressor:
+    """
+    Build an HGBR emulator for pre-computed MC quantile targets.
+
+    Uses squared_error by default because p10/p50/p90 targets in training_data.csv
+    are already per-trip Monte Carlo quantiles; using pinball loss on them
+    double-quantiles the tails (~22% over-wide bands, negative skill vs constant ratio).
+    """
+    params: dict = dict(HGBR_PARAMS, loss=loss)
+    if loss == "quantile":
+        params["quantile"] = alpha
     if monotonic_cst is not None and any(c != 0 for c in monotonic_cst):
         params["monotonic_cst"] = monotonic_cst
-    return HistGradientBoostingRegressor(quantile=alpha, **params)
+    return HistGradientBoostingRegressor(**params)
+
+
+def _winkler_score(y: np.ndarray, lo: np.ndarray, hi: np.ndarray, alpha: float = 0.20) -> float:
+    """Interval (Winkler) score for [lo, hi] at miscoverage alpha (lower is better)."""
+    width = hi - lo
+    penalty = np.where(
+        y < lo,
+        (2.0 / alpha) * (lo - y),
+        np.where(y > hi, (2.0 / alpha) * (y - hi), 0.0),
+    )
+    return float(np.mean(width + penalty))
 
 
 def _pinball_loss(y_true: np.ndarray, y_pred: np.ndarray, tau: float) -> float:
@@ -368,6 +391,23 @@ def _train_single_target(
         post_in = (y_t_wh >= q10_conf_wh) & (y_t_wh <= q90_conf_wh)
         one_sided_ok = y_t_wh <= q90_1s_wh
 
+        # Compare pre-conformal interval skill against constant-ratio baseline fitted on train_mask
+        w_ml = q90_wh - q10_wh
+        w_true_mc = (df["p90_wh_per_km"].values[eval_mask] - df["p10_wh_per_km"].values[eval_mask])
+        ss_tot_w = float(np.sum((w_true_mc - np.mean(w_true_mc)) ** 2))
+        width_r2 = 1.0 - float(np.sum((w_ml - w_true_mc) ** 2)) / ss_tot_w if ss_tot_w > 0 else 0.0
+        ml_winkler = _winkler_score(y_t_wh, q10_wh, q90_wh, alpha=CONFORMAL_ALPHA_SYMMETRIC)
+        if "mc_sample_ratio" in df.columns and "e0_wh_per_km" in df.columns and train_mask.any():
+            dr_lo, dr_hi = np.percentile(df["mc_sample_ratio"].values[train_mask] - 1.0, [10, 90])
+            e0_eval = df["e0_wh_per_km"].values[eval_mask]
+            const_lo = (1.0 + dr_lo) * e0_eval
+            const_hi = (1.0 + dr_hi) * e0_eval
+            const_winkler = _winkler_score(y_t_wh, const_lo, const_hi, alpha=CONFORMAL_ALPHA_SYMMETRIC)
+            skill_pct = (1.0 - ml_winkler / const_winkler) * 100.0 if const_winkler > 0 else 0.0
+        else:
+            const_winkler = float("nan")
+            skill_pct = float("nan")
+
         sim_holdout = {
             "label": "simulated",
             "held_out_evs": eval_evs,
@@ -377,7 +417,11 @@ def _train_single_target(
             "median_rmse_wh_per_km": round(float(np.sqrt(mean_squared_error(y_t_p50_wh, q50_wh))), 4),
             "median_r2": round(float(r2_score(y_t_p50_wh, q50_wh)), 4),
             "pre_conformal_coverage": round(float(np.mean(pre_in)), 4),
-            "pre_conformal_mean_width_wh_per_km": round(float(np.mean(q90_wh - q10_wh)), 3),
+            "pre_conformal_mean_width_wh_per_km": round(float(np.mean(w_ml)), 3),
+            "pre_conformal_winkler_20": round(ml_winkler, 3),
+            "const_ratio_winkler_20": round(const_winkler, 3) if math.isfinite(const_winkler) else None,
+            "winkler_skill_vs_const_ratio_pct": round(skill_pct, 2) if math.isfinite(skill_pct) else None,
+            "width_r2_vs_true_mc": round(width_r2, 4),
             "post_conformal_coverage": round(float(np.mean(post_in)), 4),
             "post_conformal_mean_width_wh_per_km": round(float(np.mean(q90_conf_wh - q10_conf_wh)), 3),
             "post_conformal_one_sided_conservative_coverage": round(float(np.mean(one_sided_ok)), 4),
