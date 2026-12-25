@@ -78,31 +78,72 @@ def _predict_wh_per_km(
 
 
 def _load_validation_cases(csv_path: Path | None = None) -> list[dict]:
-    """Read validation_cases.csv, skipping rows with missing measured Wh/km."""
+    """
+    Read Autocar rows from validation_cases.csv on the usable-battery basis
+    so calibration and validation match `simulator.range_km(ev, wh_per_km)`.
+    """
     path = csv_path or VALIDATION_CSV
+    ev_specs = load_ev_specs()
     cases = []
     with open(path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             if "Gaadify" in row["ev_name"]:
                 continue
             try:
-                wh_per_km = float(row["measured_wh_per_km"])
                 claimed_km = float(row["midc_claimed_km"])
                 battery_kwh = float(row["battery_kwh"])
+                raw_csv_wh = float(row["measured_wh_per_km"])
             except (ValueError, KeyError):
                 continue
+            ev_name = row["ev_name"]
+            tested_km = float(row["tested_km"]) if row.get("tested_km") else None
+            km_per_kwh = float(row["km_per_kwh"]) if row.get("km_per_kwh") else None
+            usable_kwh = float(ev_specs[ev_name]["usable_battery_kwh"]) if ev_name in ev_specs else battery_kwh * 0.95
+            if km_per_kwh and battery_kwh > 0:
+                wh_per_km = (usable_kwh / battery_kwh) * (1000.0 / km_per_kwh)
+            elif tested_km and tested_km > 0:
+                wh_per_km = usable_kwh * 1000.0 / tested_km
+            else:
+                wh_per_km = raw_csv_wh
             cases.append({
-                "ev_name": row["ev_name"],
+                "ev_name": ev_name,
                 "battery_kwh": battery_kwh,
+                "usable_battery_kwh": usable_kwh,
+                "battery_basis": "usable",
                 "measured_wh_per_km": wh_per_km,
                 "claimed_km": claimed_km,
-                "tested_km": float(row["tested_km"]) if row.get("tested_km") else None,
-                "km_per_kwh": float(row["km_per_kwh"]) if row.get("km_per_kwh") else None,
+                "tested_km": tested_km,
+                "km_per_kwh": km_per_kwh,
                 "set": row["set"],
                 "source_url": row["source_url"],
                 "data_verified": row.get("data_verified", "false").strip().lower() == "true",
             })
     return cases
+
+
+def _load_gaadify_case(csv_path: Path | None = None) -> dict:
+    """Read the Gaadify Tiago EV cross-check row from validation_cases.csv (usable-battery basis)."""
+    path = csv_path or VALIDATION_CSV
+    ev_specs = load_ev_specs()
+    with open(path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            if "Gaadify" not in row["ev_name"]:
+                continue
+            base_name = row["ev_name"].replace("[Gaadify]", "").strip()
+            battery_kwh = float(row["battery_kwh"])
+            tested_km = float(row["tested_km"])
+            usable_kwh = float(ev_specs[base_name]["usable_battery_kwh"]) if base_name in ev_specs else battery_kwh * 0.95
+            wh_per_km = usable_kwh * 1000.0 / tested_km
+            return {
+                "ev_name": base_name,
+                "battery_kwh": battery_kwh,
+                "usable_battery_kwh": usable_kwh,
+                "battery_basis": "usable",
+                "tested_km": tested_km,
+                "measured_wh_per_km": wh_per_km,
+                "source_url": row["source_url"],
+            }
+    raise ValueError(f"Gaadify row not found in {path}")
 
 
 def check_missing_independent_sources(csv_path: Path | None = None) -> list[str]:
