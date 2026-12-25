@@ -172,3 +172,38 @@ Applied true energy conservation for stop-and-go events (`J_regen -= seg_ke_J * 
 | Road-test `monte_carlo_band` (unchanged) | 11.822 / 8.951% / 81.25% (41.54) | 11.822 / 8.951% / 81.25% (41.54) |
 
 *(Note: `p10`/`p90` pinball loss reported in `quantile_models` measures against the already-computed `p10_ratio`/`p90_ratio` targets; true out-of-sample probabilistic skill is measured by `pre_conformal_winkler_20` and `winkler_skill_vs_const_ratio_pct` against `mc_sample_wh_per_km` above.)*
+
+---
+
+## Usable-Battery Basis Alignment & Gaadify Fix (`backend/app/core/validation/{data,metrics,reporting}.py`)
+
+**Issue**: `validation_cases.csv` stored `measured_wh_per_km` as `1000 / km_per_kwh` (total-battery basis), while `simulator.range_km()` uses `usable_battery_kwh` (`0.95 × total`, assumed). In addition, `metrics.py` hard-coded `24_000.0 / 185.0` and the Gaadify URL instead of reading from `validation_cases.csv` (which also had a `135.1` typo on the Gaadify row).
+
+**Fix**:
+- Converted `_load_validation_cases()` and added `_load_gaadify_case()` in `backend/app/core/validation/data.py` to compute `measured_wh_per_km` on the **usable-battery basis** (`(usable_battery_kwh / battery_kwh) * (1000 / km_per_kwh)` for Autocar rows, `usable_battery_kwh * 1000 / tested_km` for Gaadify).
+- Updated `_per_case_result()` and `_bootstrap_ci_metrics()` in `metrics.py` so `claimed_wh_per_km` uses `usable_battery_kwh * 1000 / claimed_km`.
+- Replaced hard-coded `24_000.0 / 185.0` and URL in `_gaadify_cross_check()` with `_load_gaadify_case()`.
+- Recalibrated and retrained on the usable-battery basis (model version `ratio-20261225T134526Z-1a56b3fc`). *(No tuning on test cases; no invented data.)*
+
+### Before vs After Metrics
+
+| Metric | Before (total-battery basis) | After (usable-battery basis) |
+|---|---:|---:|
+| `p_aux_kw` (bootstrap std) | 0.1000 kW (0.2844) | 0.1000 kW (**0.2466**) |
+| `eta_regen` (bootstrap std) | 0.2661 (0.1342) | **0.4125** (**0.1254**) |
+| Calibration RMSE (`n=5`) | 10.5441 Wh/km | **10.2574 Wh/km** |
+| Calibration set MAE / MAPE (`n=5`) | 8.350 / 7.508% | **8.136** / 7.680% |
+| Test set MAE / MAPE (`n=11`) | 14.014 / 9.866% | **13.118 / 9.720%** |
+| All-16 physics MAE / MAPE / ρ | 12.244 / 9.129% / 0.7412 | **11.561 / 9.083%** / 0.7412 |
+| Claimed baseline MAE / MAPE (`n=16`) | 37.955 / 25.141% | 36.047 / 25.137% |
+| **LOO out-of-sample MAE / MAPE / ρ (`n=16`)** | 13.915 / 10.380% / 0.7412 | **12.978 / 10.179%** / 0.7412 |
+| Gaadify cross-check (measured vs pred) | 129.73 vs 128.83 (-0.69%) | **123.24 vs 122.69 (-0.45%)** |
+| MC band coverage, all-16 (width) | 13/16, 81.25% (41.54 Wh/km) | 13/16, 81.25% (**41.08 Wh/km**) |
+| MC band coverage, LOO `n=16` (width) | 13/16, 81.25% (42.37 Wh/km) | **14/16, 87.50%** (**41.59 Wh/km**) |
+| Road-test `monte_carlo_band` MAE / MAPE / ρ | 11.822 / 8.951% / 0.7529 | **11.157 / 8.895%** / 0.7529 |
+| Road-test `ml_ratio` MAE / MAPE / Cov (width) | 12.045 / 9.076% / 81.25% (36.67) | **11.320 / 9.027%** / 81.25% (**35.88**) |
+| Road-test `ml_conformal` cov (width) | 13/16, 81.25% (38.81) | 13/16, 81.25% (**38.07**) |
+| Simulated OOF `ml_ratio` `p50` MAE / RMSE / R² | 2.697 / 3.440 / 0.9935 | **2.694 / 3.434** / 0.9931 |
+| Simulated held-out Winkler skill (width R²) | +1.23% (+0.486) | **+0.95%** (**+0.488**) |
+
+*(Note: `backend/data/validation_cases.csv` and `training_data.csv` were locked by Excel PID 20228 during this run, so `data.py` computes the usable-battery basis on load and training rows were generated to a scratch path before calling `train(data_path=..., evaluate_road_tests=True)`. Close Excel to write the updated `measured_wh_per_km` column and fixed `123.2` Gaadify value back to `validation_cases.csv`.)*

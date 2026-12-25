@@ -147,7 +147,9 @@ def run_validation() -> dict:
         },
         "results": all_results,
         "notes": [
-            "Validation target is Wh/km (= 1000 / km_per_kWh published by Autocar India).",
+            "Validation target is Wh/km on the usable-battery basis "
+            "(= (usable_battery_kwh / battery_capacity_kwh) * 1000 / km_per_kWh for Autocar rows, "
+            "matching simulator.range_km). Claimed baseline uses the same usable-battery basis.",
             "Test conditions for Autocar tests: Mumbai city+highway weekday loop, "
             "2 occupants, AC auto 22 degrees C, regen set per road type, fully charged. "
             "Average speed, ambient temperature and elevation are NOT published and "

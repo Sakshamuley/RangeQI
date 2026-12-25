@@ -74,14 +74,14 @@ class TestValidationCSV:
             )
 
     def test_measured_wh_per_km_matches_km_per_kwh(self):
-        """measured_wh_per_km should equal 1000 / km_per_kwh (within floating-point rounding)."""
+        """measured_wh_per_km uses the usable-battery basis matching simulator.range_km."""
         cases = _load_validation_cases()
         for c in cases:
             if c["km_per_kwh"] is not None and c["km_per_kwh"] > 0:
-                expected = 1000.0 / c["km_per_kwh"]
-                assert abs(c["measured_wh_per_km"] - expected) < 1.0, (
+                expected = (c["usable_battery_kwh"] / c["battery_kwh"]) * (1000.0 / c["km_per_kwh"])
+                assert abs(c["measured_wh_per_km"] - expected) < 0.2, (
                     f"{c['ev_name']}: Wh/km={c['measured_wh_per_km']:.2f} "
-                    f"but 1000/km_per_kWh={expected:.2f}"
+                    f"but usable-basis expected={expected:.2f}"
                 )
 
     def test_all_ev_names_in_specs_dict(self):
@@ -242,10 +242,34 @@ class TestGaadify:
             assert key in cc, f"Missing key '{key}' in Gaadify cross-check"
 
     def test_measured_wh_based_on_185km(self):
+        from app.core.ev_catalog import load_ev_specs
+
         config = PhysicsConfig(p_aux_kw=1.0, eta_regen=0.30)
         cc = _gaadify_cross_check(config)
-        # measured_wh_per_km = 24000 / 185 ≈ 129.73
-        assert abs(cc["measured_wh_per_km"] - 24000.0 / 185.0) < 0.1
+        usable_kwh = load_ev_specs()["Tata Tiago EV 24 kWh"]["usable_battery_kwh"]
+        expected = usable_kwh * 1000.0 / 185.0
+        assert cc["tested_km_approx"] == 185
+        assert cc["battery_basis"] == "usable"
+        assert abs(cc["measured_wh_per_km"] - expected) < 0.1
+
+    def test_validation_cases_and_claimed_use_usable_battery_basis(self):
+        from app.core.ev_catalog import load_ev_specs
+        from app.core.validation import _load_validation_cases, _per_case_result
+
+        specs = load_ev_specs()
+        cases = _load_validation_cases()
+        cfg = PhysicsConfig(p_aux_kw=0.1, eta_regen=0.25)
+        for c in cases:
+            sp = specs[c["ev_name"]]
+            usable = sp["usable_battery_kwh"]
+            assert c.get("battery_basis") == "usable"
+            assert c["usable_battery_kwh"] == pytest.approx(usable)
+            if c.get("km_per_kwh"):
+                expected_meas = (usable / c["battery_kwh"]) * (1000.0 / c["km_per_kwh"])
+                assert c["measured_wh_per_km"] == pytest.approx(expected_meas, abs=0.1)
+            row = _per_case_result(c, cfg)
+            expected_claimed = usable * 1000.0 / c["claimed_km"]
+            assert row["claimed_wh_per_km"] == pytest.approx(expected_claimed, abs=0.05)
 
     def test_predicted_is_positive(self):
         config = PhysicsConfig(p_aux_kw=1.0, eta_regen=0.30)

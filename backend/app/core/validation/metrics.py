@@ -52,16 +52,18 @@ def _residual_diagnostics(all_results: list[dict]) -> dict:
 
 
 def _per_case_result(case: dict, config: PhysicsConfig) -> dict:
-    """Compute predicted vs measured for one case."""
+    """Compute predicted vs measured for one case (usable-battery basis)."""
     pred = _val_data._predict_wh_per_km(case["ev_name"], config)
     meas = case["measured_wh_per_km"]
     pct_err = (pred - meas) / meas * 100.0
-    claimed_wh_per_km = case["battery_kwh"] * 1000.0 / case["claimed_km"]
+    usable_kwh = case.get("usable_battery_kwh", case["battery_kwh"])
+    claimed_wh_per_km = usable_kwh * 1000.0 / case["claimed_km"]
     return {
         "ev_name": case["ev_name"],
         "set": case["set"],
         "source_url": case["source_url"],
         "data_verified": case["data_verified"],
+        "battery_basis": case.get("battery_basis", "usable"),
         "measured_wh_per_km": round(meas, 2),
         "predicted_wh_per_km": round(pred, 2),
         "pct_error": round(pct_err, 2),
@@ -111,8 +113,9 @@ def _sensitivity(config: PhysicsConfig) -> list[dict]:
 
 
 def _gaadify_cross_check(config: PhysicsConfig) -> dict:
-    """Calibration-set cross-check: Gaadify Tiago EV 24 kWh Bengaluru test."""
-    ev_name = "Tata Tiago EV 24 kWh"
+    """Calibration-set cross-check: Gaadify Tiago EV 24 kWh Bengaluru test (loaded from CSV)."""
+    case = _val_data._load_gaadify_case()
+    ev_name = case["ev_name"]
     specs = load_ev_specs()[ev_name]
     ev = EVSpecs(**specs)
     d = 50.0
@@ -135,13 +138,15 @@ def _gaadify_cross_check(config: PhysicsConfig) -> dict:
         config=config,
     )
     pred_wh_per_km = 0.40 * city.total_wh_per_km + 0.60 * hw.total_wh_per_km
-    measured_wh_per_km = 24_000.0 / 185.0
+    measured_wh_per_km = case["measured_wh_per_km"]
     pct_err = (pred_wh_per_km - measured_wh_per_km) / measured_wh_per_km * 100.0
     return {
         "source": "Gaadify Bengaluru test",
-        "source_url": "https://gaadify.com/tata-tiago-ev-24-kwh-real-world-range-test/",
+        "source_url": case["source_url"],
         "ev_name": ev_name,
-        "tested_km_approx": 185,
+        "tested_km_approx": int(round(case["tested_km"])),
+        "battery_basis": case["battery_basis"],
+        "usable_battery_kwh": round(case["usable_battery_kwh"], 2),
         "measured_wh_per_km": round(measured_wh_per_km, 2),
         "predicted_wh_per_km": round(pred_wh_per_km, 2),
         "pct_error": round(pct_err, 2),
@@ -219,7 +224,7 @@ def _bootstrap_ci_metrics(
 
     preds = np.array([_val_data._predict_wh_per_km(c["ev_name"], full_config) for c in all_cases])
     meas  = np.array([c["measured_wh_per_km"] for c in all_cases])
-    claimed = np.array([c["battery_kwh"] * 1000.0 / c["claimed_km"] for c in all_cases])
+    claimed = np.array([c.get("usable_battery_kwh", c["battery_kwh"]) * 1000.0 / c["claimed_km"] for c in all_cases])
 
     boot_mae: list[float] = []
     boot_mape: list[float] = []
