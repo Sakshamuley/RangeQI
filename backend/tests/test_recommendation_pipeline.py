@@ -398,11 +398,14 @@ class TestRecommendEndpoint:
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([], [], [], True, [])):
+                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
             resp = client.post("/api/recommend", json=body)
-        # All prices are NULL → warning should appear
-        warnings = resp.json()["fallback_warnings"]
-        assert any("price" in w.lower() or "NULL" in w for w in warnings)
+        assert resp.status_code == 200
+        data = resp.json()
+        # All candidate prices are NULL → do NOT wipe out results; skip price filter and warn clearly
+        assert len(data["recommendations"]) == 3
+        warnings = data["fallback_warnings"]
+        assert any("price filter could not be applied" in w.lower() for w in warnings)
 
 
 # ── 4. POST /api/predict ──────────────────────────────────────────────────────

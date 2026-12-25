@@ -320,7 +320,7 @@ export default function InputPage() {
               <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
               <p>
                 {priceStats.nullPriceCount === priceStats.total
-                  ? `Note: ex-showroom prices for all ${priceStats.total} EVs are currently unpublished in our database. Price filters will exclude all results and show a warning.`
+                  ? `Note: ex-showroom prices for all ${priceStats.total} EVs are currently unpublished in our database. Price filters will be skipped with a warning and all EVs shown as "Price not confirmed".`
                   : `Note: ex-showroom prices are unpublished for ${priceStats.nullPriceCount} of ${priceStats.total} EVs in our database. Price filters exclude EVs without a published price and show a warning.`}
               </p>
             </div>

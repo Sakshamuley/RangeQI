@@ -235,4 +235,30 @@ describe('ResultsPage', () => {
     expect(screen.queryByRole('region', { name: /Side-by-side EV comparison/i })).not.toBeInTheDocument()
     expect(compareButtons()[3]).not.toBeDisabled()
   })
+
+  it('explains honestly when max price filter is used and no EV has a confirmed price', async () => {
+    const user = userEvent.setup()
+    client.getScan.mockResolvedValueOnce({
+      id: 100,
+      created_at: '2026-12-25T10:00:00',
+      input: { round_trip: false },
+      output: {
+        ...FOUR_EV_OUTPUT,
+        scan_id: 100,
+        rank_by: 'energy',
+        recommendations: FOUR_EV_OUTPUT.recommendations.map((r) => ({
+          ...r,
+          ex_showroom_price_lakh: null,
+          price_date: null,
+          price_assumed: true,
+        })),
+      },
+    })
+    renderResults('/results/100')
+    await screen.findByText(/Your route verdict/i)
+
+    await user.type(screen.getByLabelText(/Max price/i), '20')
+    expect(screen.getByText(/prices aren't confirmed yet/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Widen budget/i })).not.toBeInTheDocument()
+  })
 })

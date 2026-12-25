@@ -377,6 +377,7 @@ class TestEVModelsEndpoint:
         names = [e["model_name"] for e in resp.json()]
         assert "Priced EV" in names
         assert "No-price EV" not in names
+        assert resp.headers.get("X-Price-Filter-Excluded-Null") == "1"
 
     def test_price_filter_range(self, client, db):
         _ev(db, model_name="Cheap EV", body_type="hatchback",
