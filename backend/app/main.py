@@ -100,7 +100,7 @@ app.add_middleware(
     allow_credentials=False,   # never combine wildcard-like origins with credentials
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "Accept", "X-Session-Id"],
-    expose_headers=["X-Session-Id", "X-Request-Id"],
+    expose_headers=["X-Session-Id", "X-Request-Id", "X-Price-Filter-Excluded-Null"],
 )
 
 

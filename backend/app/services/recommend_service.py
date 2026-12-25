@@ -684,6 +684,7 @@ def recommend(
     candidate_count_before_price = len(evs)
 
     null_price_excluded = 0
+    price_filter_skipped_all_null = False
     price_filter_active = req.price_min_lakh is not None or req.price_max_lakh is not None
     if price_filter_active:
         filtered = []
@@ -696,12 +697,20 @@ def recommend(
             if req.price_max_lakh is not None and ev.ex_showroom_price_lakh > req.price_max_lakh:
                 continue
             filtered.append(ev)
-        evs = filtered
-        if null_price_excluded:
+        if candidate_count_before_price > 0 and null_price_excluded == candidate_count_before_price:
+            price_filter_skipped_all_null = True
             fallback_warnings.append(
-                f"{null_price_excluded} EV(s) excluded from price filter "
-                f"because ex-showroom price is not yet published."
+                "Price filter could not be applied because ex-showroom prices are not yet "
+                f"published for any matching EV. Showing all {candidate_count_before_price} "
+                "EV(s) without price filtering."
             )
+        else:
+            evs = filtered
+            if null_price_excluded:
+                fallback_warnings.append(
+                    f"{null_price_excluded} EV(s) excluded from price filter "
+                    f"because ex-showroom price is not yet published."
+                )
 
     # ── 3. Phase 5: Vectorised ML prediction ─────────────────────────────────
     ml_p10s, ml_p50s, ml_p90s, ml_available, ml_warns = _predict_all_evs_vectorised(
@@ -741,7 +750,7 @@ def recommend(
             "No EV could be evaluated. Check that all required physics specs are populated."
         )
     elif not evs:
-        if price_filter_active and candidate_count_before_price > 0 and null_price_excluded == candidate_count_before_price:
+        if price_filter_active and not price_filter_skipped_all_null and candidate_count_before_price > 0 and null_price_excluded == candidate_count_before_price:
             fallback_warnings.append(
                 "No EVs match the given filters because all candidate EVs currently have NULL prices."
             )

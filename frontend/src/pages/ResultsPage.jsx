@@ -352,10 +352,12 @@ export default function ResultsPage() {
           {filteredAndSorted.length === 0 ? (
             <div className="space-y-3 rounded-card border border-line bg-surface p-6 text-center">
               <p className="text-sm text-muted">
-                No EVs match your current filters (max price or search term).
+                {maxPrice !== '' && !hasPublishedPrice
+                  ? "Ex-showroom prices aren't confirmed yet for any of these EVs, so the price filter can't run."
+                  : 'No EVs match your current filters (max price or search term).'}
               </p>
               <div className="flex flex-wrap justify-center gap-2">
-                {maxPrice !== '' && (
+                {maxPrice !== '' && hasPublishedPrice && (
                   <button
                     type="button"
                     onClick={() => setMaxPrice(String((parseFloat(maxPrice) || 10) + 5))}

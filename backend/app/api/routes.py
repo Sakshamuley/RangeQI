@@ -68,6 +68,7 @@ def _attach_session(response: Response, session_id: str) -> None:
 
 @router.get("/ev-models", response_model=list[EVModelOut])
 def list_ev_models(
+    response: Response,
     body_type: str | None = Query(None),
     price_min: float | None = Query(None, ge=0),
     price_max: float | None = Query(None, ge=0),
@@ -108,6 +109,7 @@ def list_ev_models(
             filtered.append(ev)
         evs = filtered
         if null_price_count:
+            response.headers["X-Price-Filter-Excluded-Null"] = str(null_price_count)
             logger.warning(
                 "Price filter: %d EV(s) excluded (ex_showroom_price_lakh is NULL)",
                 null_price_count,
