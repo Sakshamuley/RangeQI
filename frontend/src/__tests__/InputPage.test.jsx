@@ -9,6 +9,7 @@ vi.mock('../api/client', async () => {
   return {
     ...actual,
     getEVModels: vi.fn(),
+    getEVModelsWithMeta: vi.fn(),
     geocode: vi.fn(),
     recommend: vi.fn(),
   }
@@ -32,6 +33,7 @@ describe('InputPage', () => {
       { id: 1, model_name: 'MG Comet EV', ex_showroom_price_lakh: null },
       { id: 2, model_name: 'Tata Nexon EV 45 kWh', ex_showroom_price_lakh: 16.5 },
     ])
+    client.getEVModelsWithMeta.mockResolvedValue({ models: [], excludedNullCount: 0 })
   })
 
   it('shows unpublished price warning only when loaded EVs have null prices', async () => {
@@ -89,5 +91,25 @@ describe('InputPage', () => {
     expect(await screen.findByText(/Navigated to Scan Page/i)).toBeInTheDocument()
     expect(client.geocode).toHaveBeenCalledTimes(2)
     expect(client.recommend).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows exact excluded-null count from X-Price-Filter-Excluded-Null header when filtering by price', async () => {
+    const user = userEvent.setup()
+    client.getEVModels.mockResolvedValue([
+      { id: 1, model_name: 'EV 1', ex_showroom_price_lakh: 12.0 },
+      { id: 2, model_name: 'EV 2', ex_showroom_price_lakh: 18.0 },
+    ])
+    client.getEVModelsWithMeta.mockResolvedValueOnce({
+      models: [{ id: 1, model_name: 'EV 1', ex_showroom_price_lakh: 12.0 }],
+      excludedNullCount: 3,
+    })
+
+    renderInput()
+    await user.type(screen.getByLabelText(/Max price/i), '20')
+
+    expect(
+      await screen.findByText(/3 EV\(s\) excluded from this price filter/i)
+    ).toBeInTheDocument()
+    expect(client.getEVModelsWithMeta).toHaveBeenCalledWith({ price_max: 20 })
   })
 })

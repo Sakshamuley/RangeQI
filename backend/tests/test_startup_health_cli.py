@@ -330,3 +330,27 @@ class TestCLI:
         with patch.object(cli, "cmd_all", return_value={}) as m:
             assert cli.main(["all"]) == 0
             m.assert_called_once()
+
+    def test_cmd_all_runs_generate_train_validate_in_order(self):
+        from app import cli
+
+        order: list[str] = []
+        with patch.object(cli, "cmd_seed", side_effect=lambda: order.append("seed") or {}), \
+             patch.object(cli, "cmd_generate_data", side_effect=lambda: order.append("generate-data") or Path("td.csv")), \
+             patch.object(cli, "cmd_train", side_effect=lambda: order.append("train") or {}), \
+             patch.object(cli, "cmd_validate", side_effect=lambda: order.append("validate") or {}):
+            cli.cmd_all()
+
+        assert order == ["seed", "generate-data", "train", "validate"]
+
+    def test_validation_results_has_no_stale_ml_band_entries(self):
+        from app.core.validation import VALIDATION_JSON, _load_validation_cases
+
+        data = json.loads(VALIDATION_JSON.read_text(encoding="utf-8"))
+        bc = data["band_coverage"]
+        expected_n = len(_load_validation_cases())
+        assert bc["ml_all_cases"]["ml_available"] is True
+        assert bc["ml_all_cases"]["n"] == expected_n
+        assert bc["ml_calib_cases"]["n"] > 0
+        assert bc["ml_test_cases"]["n"] > 0
+        assert bc["ml_calib_cases"]["n"] + bc["ml_test_cases"]["n"] == expected_n

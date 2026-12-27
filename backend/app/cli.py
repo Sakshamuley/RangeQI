@@ -89,16 +89,16 @@ def cmd_validate() -> dict:
 
 
 def cmd_all() -> dict:
-    """Run full offline pipeline: seed -> validate -> generate-data -> train."""
+    """Run full offline pipeline: seed -> generate-data -> train -> validate."""
     counts = cmd_seed()
-    val = cmd_validate()
     out_csv = cmd_generate_data()
     train_res = cmd_train()
+    val = cmd_validate()
     return {
         "seed": counts,
-        "validate": val,
         "training_csv": str(out_csv),
         "train": train_res,
+        "validate": val,
     }
 
 
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     p_train.add_argument("--target", choices=["energy", "ratio"], default=None)
 
     sub.add_parser("validate", help="Run calibration, LOO, bootstrap CIs, and band coverage")
-    sub.add_parser("all", help="Run seed -> validate -> generate-data -> train in order")
+    sub.add_parser("all", help="Run seed -> generate-data -> train -> validate in order")
 
     args = parser.parse_args(argv)
     if args.command == "seed":

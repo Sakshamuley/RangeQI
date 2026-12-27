@@ -684,7 +684,6 @@ def recommend(
     candidate_count_before_price = len(evs)
 
     null_price_excluded = 0
-    price_filter_skipped_all_null = False
     price_filter_active = req.price_min_lakh is not None or req.price_max_lakh is not None
     if price_filter_active:
         filtered = []
@@ -698,7 +697,6 @@ def recommend(
                 continue
             filtered.append(ev)
         if candidate_count_before_price > 0 and null_price_excluded == candidate_count_before_price:
-            price_filter_skipped_all_null = True
             fallback_warnings.append(
                 "Price filter could not be applied because ex-showroom prices are not yet "
                 f"published for any matching EV. Showing all {candidate_count_before_price} "
@@ -750,15 +748,15 @@ def recommend(
             "No EV could be evaluated. Check that all required physics specs are populated."
         )
     elif not evs:
-        if price_filter_active and not price_filter_skipped_all_null and candidate_count_before_price > 0 and null_price_excluded == candidate_count_before_price:
-            fallback_warnings.append(
-                "No EVs match the given filters because all candidate EVs currently have NULL prices."
-            )
-        else:
-            fallback_warnings.append("No EVs match the given filters.")
+        fallback_warnings.append("No EVs match the given filters.")
 
     # ── 5. Assign tie groups then sort ────────────────────────────────────────
     has_published_price = any(r.ex_showroom_price_lakh is not None for r in results)
+    if req.rank_by == "price" and results and not has_published_price:
+        fallback_warnings.append(
+            "Ranking by price was requested, but ex-showroom prices are not yet "
+            "published for any matching EV; ordering fell back to energy use."
+        )
     effective_rank_by: RankBy = req.rank_by or ("price" if has_published_price else "energy")
     results = _assign_tie_groups(results, required_km=required_km)
     results = _sort_with_tiebreak(results, rank_by=effective_rank_by)
