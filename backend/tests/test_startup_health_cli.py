@@ -221,7 +221,9 @@ class TestHealthEndpoint:
         assert resp.status_code == 200
         data = resp.json()
         assert data["database_ok"] is True
-        assert data["ev_model_count"] == 16
+        from app.core.ev_catalog import load_ev_specs
+
+        assert data["ev_model_count"] == len(load_ev_specs())
         assert "model_loaded" in data
         assert "model_version" in data
         assert "model_stale" in data

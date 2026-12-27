@@ -49,28 +49,40 @@ class TestValidationCsvColumns:
                 "validation_cases.csv must have 'independent_source_url' column"
             )
 
-    def test_autocar_rows_have_empty_independent_source_url(self):
-        """All 16 Autocar rows should have an empty independent_source_url (not filled in)."""
+    def test_has_source_and_case_type_columns(self):
+        import csv
+
+        from app.core.validation import VALIDATION_CSV
+        with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            assert "source" in reader.fieldnames
+            assert "case_type" in reader.fieldnames
+            for row in reader:
+                assert row["source"].strip() != ""
+                assert row["case_type"].strip() in ("validation", "cross_check")
+
+    def test_validation_rows_have_empty_independent_source_url(self):
+        """All Autocar validation rows should have an empty independent_source_url (not filled in)."""
         import csv
 
         from app.core.validation import VALIDATION_CSV
         with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f):
-                if "Gaadify" in row["ev_name"]:
+                if row["case_type"].strip() == "cross_check":
                     continue
                 url = row.get("independent_source_url", "").strip()
-                # Empty by default — not filled (spec says "empty by default")
                 assert url == "", (
                     f"{row['ev_name']}: independent_source_url should be empty by default"
                 )
 
-    def test_exactly_16_autocar_rows(self):
+    def test_validation_row_count_matches_loader(self):
         import csv
 
-        from app.core.validation import VALIDATION_CSV
+        from app.core.validation import VALIDATION_CSV, _load_validation_cases
         with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
-            rows = [r for r in csv.DictReader(f) if "Gaadify" not in r["ev_name"]]
-        assert len(rows) == 16, f"Expected 16 Autocar rows, got {len(rows)}"
+            rows = [r for r in csv.DictReader(f) if r["case_type"].strip() == "validation"]
+        assert len(rows) == 17, f"Expected 17 validation rows, got {len(rows)}"
+        assert len(_load_validation_cases()) == len(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -78,14 +90,15 @@ class TestValidationCsvColumns:
 # ---------------------------------------------------------------------------
 
 class TestMissingSourcesReporter:
-    def test_all_16_missing_by_default(self):
-        from app.core.validation import check_missing_independent_sources
+    def test_all_validation_rows_missing_by_default(self):
+        from app.core.validation import _load_validation_cases, check_missing_independent_sources
+        expected = len(_load_validation_cases())
         missing = check_missing_independent_sources()
-        assert len(missing) == 16, (
-            f"Expected 16 EVs with no independent source, got {len(missing)}"
+        assert len(missing) == expected, (
+            f"Expected {expected} EVs with no independent source, got {len(missing)}"
         )
 
-    def test_gaadify_not_in_missing(self):
+    def test_cross_check_not_in_missing(self):
         from app.core.validation import check_missing_independent_sources
         missing = check_missing_independent_sources()
         assert not any("Gaadify" in name for name in missing)
@@ -94,11 +107,10 @@ class TestMissingSourcesReporter:
         import csv
 
         from app.core.validation import VALIDATION_CSV, check_missing_independent_sources
-        # Read original
         with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
         fieldnames = list(rows[0].keys())
-        # Fill in one source
+        validation_count = sum(1 for r in rows if r["case_type"].strip() != "cross_check")
         rows[0]["independent_source_url"] = "https://example.com/test"
         custom_csv = tmp_path / "vc.csv"
         with open(custom_csv, "w", newline="", encoding="utf-8") as f:
@@ -106,7 +118,28 @@ class TestMissingSourcesReporter:
             w.writeheader()
             w.writerows(rows)
         missing = check_missing_independent_sources(custom_csv)
-        assert len(missing) == 15
+        assert len(missing) == validation_count - 1
+
+    def test_filters_cross_check_by_case_type_not_name(self, tmp_path):
+        import csv
+
+        from app.core.validation import VALIDATION_CSV, _load_validation_cases, check_missing_independent_sources
+        with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        fieldnames = list(rows[0].keys())
+        # Rename cross-check row so it contains no "Gaadify" substring
+        for r in rows:
+            if r["case_type"].strip() == "cross_check":
+                r["ev_name"] = "Tata Tiago EV 24 kWh [ThirdParty]"
+        custom_csv = tmp_path / "vc_renamed.csv"
+        with open(custom_csv, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=fieldnames)
+            w.writeheader()
+            w.writerows(rows)
+        cases = _load_validation_cases(custom_csv)
+        assert all("ThirdParty" not in c["ev_name"] for c in cases)
+        missing = check_missing_independent_sources(custom_csv)
+        assert all("ThirdParty" not in name for name in missing)
 
 
 # ---------------------------------------------------------------------------
@@ -142,12 +175,12 @@ class TestLOOValidation:
         from app.core.validation import _load_validation_cases
         return _load_validation_cases()
 
-    def test_loo_has_16_entries(self):
+    def test_loo_entry_count_matches_cases(self):
         from app.core.validation import _loo_validation
         cases = self._load_cases()
         result = _loo_validation(cases)
-        assert result["n"] == 16
-        assert len(result["entries"]) == 16
+        assert result["n"] == len(cases)
+        assert len(result["entries"]) == len(cases)
 
     def test_loo_has_metrics(self):
         from app.core.validation import _loo_validation
@@ -321,10 +354,10 @@ class TestRunValidationPhase2:
         self._vj = fake_vj
 
     def test_output_has_loo_validation(self):
-        from app.core.validation import run_validation
+        from app.core.validation import _load_validation_cases, run_validation
         out = run_validation()
         assert "loo_validation" in out
-        assert out["loo_validation"]["n"] == 16
+        assert out["loo_validation"]["n"] == len(_load_validation_cases())
 
     def test_output_has_bootstrap_ci(self):
         from app.core.validation import run_validation
@@ -341,10 +374,10 @@ class TestRunValidationPhase2:
             assert key in out["band_coverage"], f"Missing band_coverage key: {key}"
 
     def test_output_has_missing_sources(self):
-        from app.core.validation import run_validation
+        from app.core.validation import _load_validation_cases, run_validation
         out = run_validation()
         assert "missing_independent_sources" in out
-        assert out["missing_independent_sources"]["n_missing"] == 16
+        assert out["missing_independent_sources"]["n_missing"] == len(_load_validation_cases())
 
     def test_gaadify_cross_check_labelled(self):
         from app.core.validation import run_validation

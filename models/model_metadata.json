@@ -1,9 +1,9 @@
 {
-  "version": "ratio-20261225T134526Z-1a56b3fc",
-  "created_at": "2026-12-25T13:45:26.275733+00:00",
-  "git_commit": "d9e701c",
-  "ev_specs_hash": "1a56b3fc6668cee9cf0d47e7a0245cfb2525d10863b416aae50c10ff594a8d5a",
+  "version": "energy-20261227T121946Z-cfb71142",
+  "created_at": "2026-12-27T12:19:46.194191+00:00",
+  "git_commit": "091100b",
+  "ev_specs_hash": "cfb71142f38b56b95aace5ee57e361234245b54e6cf6082058aee5b86dcb5f29",
   "calibrated_params_hash": "33a0f313a975d75936082f012e978daf38f3b40b3e840e988874a5960c4e9ff4",
-  "training_row_count": 4800,
-  "ml_target": "ratio"
+  "training_row_count": 5100,
+  "ml_target": "energy"
 }

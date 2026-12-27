@@ -179,6 +179,8 @@ Applied true energy conservation for stop-and-go events (`J_regen -= seg_ke_J * 
 
 **Issue**: `validation_cases.csv` stored `measured_wh_per_km` as `1000 / km_per_kwh` (total-battery basis), while `simulator.range_km()` uses `usable_battery_kwh` (`0.95 × total`, assumed). In addition, `metrics.py` hard-coded `24_000.0 / 185.0` and the Gaadify URL instead of reading from `validation_cases.csv` (which also had a `135.1` typo on the Gaadify row).
 
+> **Honesty note (basis change, NOT an accuracy improvement):** Switching both the validation target and claimed baseline from total-battery Wh/km to usable-battery Wh/km (`0.95 × total`, assumed for all EVs) mechanically scales Wh/km values and absolute errors (`MAE`, `RMSE`) down by ~5%. Scale-invariant `MAPE` barely changed (`9.129% → 9.083%` on `n = 16`) and Spearman `ρ` was unchanged (`0.7412`). Do **not** read the lower MAE/RMSE below as a model accuracy improvement — it is purely a unit/basis alignment so calibration and validation match `simulator.range_km()`.
+
 **Fix**:
 - Converted `_load_validation_cases()` and added `_load_gaadify_case()` in `backend/app/core/validation/data.py` to compute `measured_wh_per_km` on the **usable-battery basis** (`(usable_battery_kwh / battery_kwh) * (1000 / km_per_kwh)` for Autocar rows, `usable_battery_kwh * 1000 / tested_km` for Gaadify).
 - Updated `_per_case_result()` and `_bootstrap_ci_metrics()` in `metrics.py` so `claimed_wh_per_km` uses `usable_battery_kwh * 1000 / claimed_km`.
@@ -206,4 +208,26 @@ Applied true energy conservation for stop-and-go events (`J_regen -= seg_ke_J * 
 | Simulated OOF `ml_ratio` `p50` MAE / RMSE / R² | 2.697 / 3.440 / 0.9935 | **2.694 / 3.434** / 0.9931 |
 | Simulated held-out Winkler skill (width R²) | +1.23% (+0.486) | **+0.95%** (**+0.488**) |
 
-*(Note: `backend/data/validation_cases.csv` and `training_data.csv` were locked by Excel PID 20228 during this run, so `data.py` computes the usable-battery basis on load and training rows were generated to a scratch path before calling `train(data_path=..., evaluate_road_tests=True)`. Close Excel to write the updated `measured_wh_per_km` column and fixed `123.2` Gaadify value back to `validation_cases.csv`.)*
+*(Note: `backend/data/validation_cases.csv` and `training_data.csv` were locked by Excel PID 20228 during this run, so `data.py` computes the usable-battery basis on load and training rows were generated to a scratch path before calling `train(data_path=..., evaluate_road_tests=True)`. Resolved in Phase 1.4 below.)*
+
+---
+
+## Phase 1 — Validation Honesty & Usable-Battery Fraction Sensitivity (`backend/scripts/usable_fraction_sensitivity.py`)
+
+**Dataset note**: Includes the 17th EV / Autocar validation case (`Tata Punch EV 40 kWh`, `2026-08-31`, `set=test`) alongside the original 16 Autocar cases (`5` calibration, `12` test; `n = 17` total). `validation_cases.csv` now includes `source` (`Autocar India` / `Gaadify`) and `case_type` (`validation` / `cross_check`) columns, usable-basis `measured_wh_per_km` values (fixing Gaadify `135.1 → 123.2`), and explicit usable-basis derivation notes. Loader code no longer matches `"Gaadify"` in `ev_name`, uses one named constant (`DEFAULT_USABLE_BATTERY_FRACTION = 0.95`), raises clearly if an EV is missing from `ev_models_seed.csv`, requires `km_per_kwh` (no redundant fallback branches), and `metrics.py` indexes `usable_battery_kwh` directly.
+
+### Sensitivity to Assumed Usable-Battery Fraction (`n = 17` Autocar validation cases, `5` calibration)
+
+Reproducible via `cd backend && python scripts/usable_fraction_sensitivity.py` (does not modify JSON artifacts):
+
+| Usable Fraction | `p_aux_kw` (bound) | `eta_regen` | Calib RMSE (Wh/km) | All-17 MAE (Wh/km) | All-17 MAPE | LOO MAE (Wh/km) | LOO MAPE | LOO Spearman ρ |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `0.90` | `0.1000` (`True`) | `0.5584` | `10.0178` | `10.345` | `8.590%` | `11.834` | `9.778%` | `0.7279` |
+| `0.95` | `0.1000` (`True`) | `0.4125` | `10.2676` | `10.954` | `8.608%` | `12.236` | `9.598%` | `0.7279` |
+| `1.00` | `0.1000` (`True`) | `0.2663` | `10.5257` | `11.562` | `8.624%` | `13.091` | `9.767%` | `0.7279` |
+
+**Key findings**:
+- Lowering the assumed usable fraction from `1.00 → 0.95 → 0.90` reduces `All-17 MAE` by ~5.3% per step (`11.562 → 10.954 → 10.345 Wh/km`) purely from target rescaling; scale-invariant `All-17 MAPE` barely changes (`8.624% → 8.608% → 8.590%`) and `LOO Spearman ρ` is identical (`0.7279`).
+- `eta_regen` absorbs nearly the entire assumption (`+0.146` per `-0.05` usable fraction: `0.2663 → 0.4125 → 0.5584`). Until actual usable battery capacities are published for Indian EVs, `eta_regen` should **not** be interpreted as a direct physical measurement of regenerative braking efficiency.
+- `p_aux_kw` remains pinned on its `0.1000 kW` lower bound at every usable fraction tested.
+- *(Tiny difference between `10.2676` at exact `0.95` above vs `10.2574` in `calibrated_params.json` comes from 2-decimal rounding of `usable_battery_kwh` in `ev_models_seed.csv`, e.g., MG Comet EV `17.3 × 0.95 = 16.435 → 16.44`.)*

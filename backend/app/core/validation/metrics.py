@@ -56,7 +56,7 @@ def _per_case_result(case: dict, config: PhysicsConfig) -> dict:
     pred = _val_data._predict_wh_per_km(case["ev_name"], config)
     meas = case["measured_wh_per_km"]
     pct_err = (pred - meas) / meas * 100.0
-    usable_kwh = case.get("usable_battery_kwh", case["battery_kwh"])
+    usable_kwh = case["usable_battery_kwh"]
     claimed_wh_per_km = usable_kwh * 1000.0 / case["claimed_km"]
     return {
         "ev_name": case["ev_name"],
@@ -206,8 +206,8 @@ def _loo_validation(all_cases: list[dict]) -> dict:
         "spearman_p_value": round(float(pval), 6),
         "entries": entries,
         "note": (
-            "Out-of-sample LOO: each case predicted by a model fitted on "
-            "the other 15 Autocar cases. Grid search only (no local refine) per fold."
+            f"Out-of-sample LOO: each case predicted by a model fitted on "
+            f"the other {len(all_cases) - 1} validation cases. Grid search only (no local refine) per fold."
         ),
     }
 
@@ -224,7 +224,7 @@ def _bootstrap_ci_metrics(
 
     preds = np.array([_val_data._predict_wh_per_km(c["ev_name"], full_config) for c in all_cases])
     meas  = np.array([c["measured_wh_per_km"] for c in all_cases])
-    claimed = np.array([c.get("usable_battery_kwh", c["battery_kwh"]) * 1000.0 / c["claimed_km"] for c in all_cases])
+    claimed = np.array([c["usable_battery_kwh"] * 1000.0 / c["claimed_km"] for c in all_cases])
 
     boot_mae: list[float] = []
     boot_mape: list[float] = []
@@ -393,7 +393,7 @@ def _band_coverage_mc_loo(
         n_draws=n_draws,
         seed=seed,
         note=(
-            "Out-of-sample LOO MC coverage (fold centres refitted on other 15 cases). "
+            f"Out-of-sample LOO MC coverage (fold centres refitted on other {len(cases) - 1} cases). "
             "Band reflects assumed parameter uncertainty; coverage on road tests is the real check."
         ),
     )

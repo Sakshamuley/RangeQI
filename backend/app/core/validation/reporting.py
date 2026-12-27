@@ -156,8 +156,9 @@ def run_validation() -> dict:
             "are marked estimated in validation_cases.csv.",
             "Gaadify cross-check is a CALIBRATION-SET CROSS-CHECK, NOT INDEPENDENT. "
             "Tata Tiago EV 24 kWh is in the calibration set.",
-            "LOO validation: each case predicted by a model fitted on the other 15 cases "
-            "(grid search only per fold). This is the primary out-of-sample metric.",
+            "LOO validation: each case predicted by a model fitted on the other "
+            f"{len(cases) - 1} cases (grid search only per fold). "
+            "This is the primary out-of-sample metric.",
         ],
     }
 
