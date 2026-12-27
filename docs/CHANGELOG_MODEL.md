@@ -231,3 +231,36 @@ Reproducible via `cd backend && python scripts/usable_fraction_sensitivity.py` (
 - `eta_regen` absorbs nearly the entire assumption (`+0.146` per `-0.05` usable fraction: `0.2663 → 0.4125 → 0.5584`). Until actual usable battery capacities are published for Indian EVs, `eta_regen` should **not** be interpreted as a direct physical measurement of regenerative braking efficiency.
 - `p_aux_kw` remains pinned on its `0.1000 kW` lower bound at every usable fraction tested.
 - *(Tiny difference between `10.2676` at exact `0.95` above vs `10.2574` in `calibrated_params.json` comes from 2-decimal rounding of `usable_battery_kwh` in `ev_models_seed.csv`, e.g., MG Comet EV `17.3 × 0.95 = 16.435 → 16.44`.)*
+
+---
+
+## Phase 5 — Model Experiments (`backend/scripts/phase5_experiments.py`)
+
+Both experiments below are reproducible via `cd backend && python scripts/phase5_experiments.py` and **leave production physics, calibration, and saved model artifacts unchanged**.
+
+### 5.1 Trip-Dependent Monte Carlo Parameter Noise (`n_train = 3,300`, `n_test = 900` held-out simulated EVs)
+
+Compares the existing homoscedastic (constant) MC parameter spread (`training_data.csv`) against a bounded heteroscedastic multiplier `scale ∈ [0.60, 2.20]` driven by route gradient (`mean_gradient_mpkm`), thermal departure (`|temperature_c - 22|`), and speed (`avg_speed_kmh`). Bootstrap 95% CIs use `2,000` paired resamples (`seed = 42`).
+
+| Noise Model | Grad / Temp / Speed Corr w/ Ratio Width | Const-Ratio Cov (Width) | ML-Ratio Cov (Width) | Width R² vs True MC | Winkler Skill vs Const Ratio [95% CI] | Winkler Skill vs Const Wh/km [95% CI] |
+|---|---:|---:|---:|---:|---:|---:|
+| Constant MC noise (current `training_data.csv`) | `-0.335 / -0.088 / -0.301` | `81.00%` (`43.07`) | `79.33%` (`40.13`) | `0.5441` | **`+1.58%`** `[+0.22%, +3.01%]` | `+1.91%` `[+0.19%, +3.67%]` |
+| Trip-dependent MC noise (`17 × 300 × 40`) | **`+0.357 / +0.386 / +0.229`** | `80.00%` (`43.80`) | `79.11%` (`41.19`) | **`0.7762`** | `+1.31%` `[-0.31%, +2.92%]` | **`+4.77%`** `[+2.29%, +7.18%]` |
+
+**Honest takeaway**:
+- Under the current saved model selection, `ml_energy` has **negative** Winkler skill vs the constant-ratio baseline (`-23.14%`, `benchmark_results.json`), whereas `ml_ratio` (L2 on `p10/p50/p90_ratio`) already achieves a small positive skill (`+1.58%`, 95% CI `[+0.22%, +3.01%]`).
+- Scaling MC noise with gradient, temperature, and speed makes width–condition correlations physically positive and raises `width R²` (`0.5441 → 0.7762`) and skill vs constant-Wh/km (`+1.91% → +4.77%`), while skill vs constant-ratio (`+1.31%`, 95% CI `[-0.31%, +2.92%]`) slightly overlaps zero.
+- **Not applied to production**: these variance multipliers are unvalidated assumptions until multi-condition road-test datasets exist.
+
+### 5.2 Leave-One-EV-Out Residual Correction Experiment (`n = 17` Autocar validation cases, **OFF by default**)
+
+Evaluated on identical LOO folds (grid-search calibrated `(p_aux_kw, eta_regen)` fitted on the other 16 EVs per fold):
+
+| Variant | LOO MAE (Wh/km) | LOO MAPE | LOO RMSE (Wh/km) | LOO Spearman ρ | ΔMAE vs Physics [95% Boot CI] | Verdict |
+|---|---:|---:|---:|---:|---:|---|
+| `physics_only` (baseline) | **`12.236`** | `9.597%` | `14.956` | **`0.7279`** | `0.000` | **Kept** |
+| `mult_correction` (1 scalar `k`) | `12.234` | `9.577%` | `14.942` | `0.7279` | `-0.002` `[-0.264, +0.253]` | **Rejected** (noise) |
+| `ridge_2feat` (`kerb_weight_kg`, `battery_capacity_kwh`, α=5) | `12.478` | `9.758%` | `14.883` | `0.7230` | `+0.242` `[-0.537, +1.061]` | **Rejected** (worse MAE & ρ) |
+| `ridge_3feat` (`kerb_weight_kg`, `Cd*A`, `motor_power_kw`, α=5) | `13.702` | `10.756%` | `16.484` | `0.6642` | **`+1.466`** `[+0.309, +2.838]` | **Rejected** (statistically worse; overfits) |
+
+**Decision**: All three residual corrections are **kept OFF by default**; with `n = 17` road tests, even 2–3 residual features degrade out-of-sample accuracy and ranking.
