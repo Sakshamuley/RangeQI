@@ -13,6 +13,7 @@ import { formatApiError } from '../api/errors'
 import CompareTable from '../components/CompareTable'
 import { AlertIcon } from '../components/Icons'
 import ResultsFilters from '../components/ResultsFilters'
+import { ESTIMATE_DISCLAIMER } from '../lib/disclaimers'
 import { ShareBar, TripSummaryChip, WarningBanner } from '../components/ResultsHeader'
 import SuitabilityCard from '../components/SuitabilityCard'
 import { ChartSkeleton, ResultsSkeleton } from '../components/Skeletons'
@@ -389,7 +390,7 @@ export default function ResultsPage() {
 
       <footer className="space-y-1 rounded-card border border-line bg-surface p-4 text-xs leading-relaxed text-muted">
         <p>
-          Ranges are modelled estimates, validated on 16 journalist road tests — not guarantees.
+          {ESTIMATE_DISCLAIMER}{' '}
           See{' '}
           <Link to="/about#accuracy" className="font-medium text-accent-deep underline underline-offset-2">
             Our accuracy

@@ -14,6 +14,7 @@ Reference: Open-Elevation API docs — https://open-elevation.com
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 import httpx
@@ -22,7 +23,11 @@ from app.services.resilience import ELEVATION_TIMEOUT, call_with_retry, safe_err
 
 logger = logging.getLogger(__name__)
 
-OPEN_ELEVATION_URL = "https://api.open-elevation.com/api/v1/lookup"
+OPEN_ELEVATION_URL = os.getenv(
+    "ELEVATION_API_URL",
+    "https://api.open-elevation.com/api/v1/lookup",
+)
+ELEVATION_BACKUP_URL = os.getenv("ELEVATION_BACKUP_URL", "").strip()
 ELEVATION_BATCH_SIZE = 100   # points per POST request
 SMOOTH_WINDOW = 3            # samples for moving-average smoothing
 
@@ -123,17 +128,45 @@ def compute_elevation_profile(
 
 # ── Thin HTTP wrapper (monkeypatched in tests) ────────────────────────────────
 
-async def _elevation_post(locations: list[dict]) -> list[float]:
-    """POST one batch to Open-Elevation with explicit timeout. Returns list of elevation floats."""
+async def _post_elevation_batch(url: str, locations: list[dict]) -> list[float]:
+    """POST one batch to an Open-Elevation-compatible endpoint with explicit timeout."""
     payload = {"locations": locations}
     async with httpx.AsyncClient(timeout=ELEVATION_TIMEOUT) as client:
-        resp = await client.post(OPEN_ELEVATION_URL, json=payload)
+        resp = await client.post(url, json=payload)
         resp.raise_for_status()
         data = resp.json()
     results = data.get("results", [])
     if not results:
         raise ValueError("Open-Elevation returned empty results")
     return [float(r["elevation"]) for r in results]
+
+
+async def _elevation_post(locations: list[dict]) -> list[float]:
+    """POST one batch to the primary Open-Elevation endpoint."""
+    return await _post_elevation_batch(OPEN_ELEVATION_URL, locations)
+
+
+async def _elevation_backup_post(locations: list[dict], url: str) -> list[float]:
+    """POST one batch to the configured backup Open-Elevation-compatible endpoint."""
+    return await _post_elevation_batch(url, locations)
+
+
+async def _fetch_all_batches(
+    waypoints: list[dict[str, float]],
+    service_name: str,
+    poster: Any,
+) -> list[float]:
+    elevations: list[float] = []
+    for i in range(0, len(waypoints), ELEVATION_BATCH_SIZE):
+        batch = waypoints[i: i + ELEVATION_BATCH_SIZE]
+        locations = [{"latitude": w["lat"], "longitude": w["lon"]} for w in batch]
+
+        async def _fetch_batch(locs: list[dict] = locations) -> list[float]:
+            return await poster(locs)
+
+        batch_elevs = await call_with_retry(service_name, _fetch_batch)
+        elevations.extend(batch_elevs)
+    return elevations
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -143,34 +176,61 @@ async def fetch_elevations_batched(
 ) -> tuple[list[float], bool, str | None]:
     """
     Fetch elevations for all waypoints using batched POST requests with retries
-    and circuit-breaker protection.
+    and circuit-breaker protection. If the primary endpoint fails and
+    `ELEVATION_BACKUP_URL` is configured, retry against the backup provider
+    under its own circuit breaker (`elevation_backup`).
 
     Returns (elevations, fallback, fallback_reason).
     On failure returns all-zero elevations (flat terrain) and fallback=True.
     """
-    elevations: list[float] = []
-    try:
-        for i in range(0, len(waypoints), ELEVATION_BATCH_SIZE):
-            batch = waypoints[i: i + ELEVATION_BATCH_SIZE]
-            locations = [{"latitude": w["lat"], "longitude": w["lon"]} for w in batch]
-            async def _fetch_batch(locs: list[dict] = locations) -> list[float]:
-                return await _elevation_post(locs)
+    from app.services.service_status import record_service_status
 
-            batch_elevs = await call_with_retry("elevation", _fetch_batch)
-            elevations.extend(batch_elevs)
+    try:
+        elevations = await _fetch_all_batches(waypoints, "elevation", _elevation_post)
         logger.info("Open-Elevation: fetched %d elevations", len(elevations))
-        from app.services.service_status import record_service_status
         record_service_status("elevation", "ok", f"Fetched {len(elevations)} elevations")
         return elevations, False, None
-    except Exception as exc:
-        summary = safe_error_summary(exc)
-        logger.warning("Open-Elevation failed (%s) — using flat terrain", summary)
-        from app.services.service_status import record_service_status
-        record_service_status("elevation", "degraded", summary)
+    except Exception as primary_exc:
+        primary_summary = safe_error_summary(primary_exc)
+        backup_url = os.getenv("ELEVATION_BACKUP_URL", ELEVATION_BACKUP_URL).strip()
+        if backup_url:
+            logger.warning(
+                "Primary elevation API failed (%s) — trying backup elevation provider",
+                primary_summary,
+            )
+            try:
+                elevations = await _fetch_all_batches(
+                    waypoints,
+                    "elevation_backup",
+                    lambda locs: _elevation_backup_post(locs, backup_url),
+                )
+                logger.info("Backup elevation provider: fetched %d elevations", len(elevations))
+                record_service_status(
+                    "elevation",
+                    "ok",
+                    f"Fetched {len(elevations)} elevations via backup provider (primary: {primary_summary})",
+                )
+                return elevations, False, None
+            except Exception as backup_exc:
+                backup_summary = safe_error_summary(backup_exc)
+                logger.warning(
+                    "Backup elevation API failed (%s) — using flat terrain",
+                    backup_summary,
+                )
+                summary = f"primary: {primary_summary}; backup: {backup_summary}"
+                record_service_status("elevation", "degraded", summary)
+                return (
+                    [0.0] * len(waypoints),
+                    True,
+                    f"Elevation API unavailable ({summary}). Using flat-terrain estimate (0 m gain/loss).",
+                )
+
+        logger.warning("Open-Elevation failed (%s) — using flat terrain", primary_summary)
+        record_service_status("elevation", "degraded", primary_summary)
         return (
             [0.0] * len(waypoints),
             True,
-            f"Elevation API unavailable ({summary}). Using flat-terrain estimate (0 m gain/loss).",
+            f"Elevation API unavailable ({primary_summary}). Using flat-terrain estimate (0 m gain/loss).",
         )
 
 

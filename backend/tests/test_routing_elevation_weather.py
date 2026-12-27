@@ -308,6 +308,57 @@ async def test_elevation_batching(monkeypatch):
     assert max(call_sizes) <= svc.ELEVATION_BATCH_SIZE
 
 
+@pytest.mark.anyio
+async def test_elevation_uses_backup_when_primary_fails(monkeypatch):
+    """When primary fails and ELEVATION_BACKUP_URL is set, backup provider supplies elevations."""
+    import app.services.elevation_service as svc
+
+    async def _fail_primary(locations):
+        raise ConnectionError("primary down")
+
+    called_urls: list[str] = []
+
+    async def _ok_backup(locations, url):
+        called_urls.append(url)
+        return [123.0 + i for i in range(len(locations))]
+
+    monkeypatch.setenv("ELEVATION_BACKUP_URL", "https://backup-elev.example.com/api/v1/lookup")
+    monkeypatch.setattr(svc, "_elevation_post", _fail_primary)
+    monkeypatch.setattr(svc, "_elevation_backup_post", _ok_backup)
+
+    waypoints = [{"lat": 18.52, "lon": 73.86}, {"lat": 19.0, "lon": 72.88}]
+    elevations, fallback, reason = await svc.fetch_elevations_batched(waypoints)
+
+    assert fallback is False
+    assert reason is None
+    assert elevations == [123.0, 124.0]
+    assert called_urls == ["https://backup-elev.example.com/api/v1/lookup"]
+
+
+@pytest.mark.anyio
+async def test_elevation_falls_back_to_flat_when_primary_and_backup_fail(monkeypatch):
+    """When both primary and backup fail, return flat terrain with a warning referencing both."""
+    import app.services.elevation_service as svc
+
+    async def _fail_primary(locations):
+        raise ConnectionError("primary down")
+
+    async def _fail_backup(locations, url):
+        raise ConnectionError("backup down")
+
+    monkeypatch.setenv("ELEVATION_BACKUP_URL", "https://backup-elev.example.com/api/v1/lookup")
+    monkeypatch.setattr(svc, "_elevation_post", _fail_primary)
+    monkeypatch.setattr(svc, "_elevation_backup_post", _fail_backup)
+
+    waypoints = [{"lat": 18.52, "lon": 73.86}, {"lat": 19.0, "lon": 72.88}]
+    elevations, fallback, reason = await svc.fetch_elevations_batched(waypoints)
+
+    assert fallback is True
+    assert reason is not None
+    assert "primary" in reason.lower() and "backup" in reason.lower()
+    assert all(e == 0.0 for e in elevations)
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # Async tests — weather fallback
 # ═══════════════════════════════════════════════════════════════════════════════

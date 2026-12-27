@@ -12,6 +12,8 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource-variable/space-grotesk": "^6.0.1",
     "axios": "^1.7.9",
     "chart.js": "^4.4.7",
     "leaflet": "^1.9.4",
