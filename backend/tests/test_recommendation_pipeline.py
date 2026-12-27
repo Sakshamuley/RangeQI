@@ -946,3 +946,38 @@ class TestPhase6Ranking:
         assert ev_dq["level"] == "low"
         assert len(ev_dq["reasons"]) == 3
         assert any("area" in w.lower() for w in data["recommendations"][0]["warnings"])
+
+    def test_verdict_detail_needs_one_charge_stop_boundary(self):
+        """needs_one_charge_stop iff p10_range < required_km <= 2 * p10_range."""
+        from app.services.recommend_service import _verdict_detail
+
+        assert _verdict_detail(p10_range=200.0, required_km=200.0) is None
+        assert _verdict_detail(p10_range=250.0, required_km=200.0) is None
+        assert _verdict_detail(p10_range=199.9, required_km=200.0) == "needs_one_charge_stop"
+        assert _verdict_detail(p10_range=100.0, required_km=200.0) == "needs_one_charge_stop"
+        assert _verdict_detail(p10_range=99.9, required_km=200.0) is None
+
+    def test_recommend_returns_needs_one_charge_stop_detail(self, client, db):
+        """POST /api/recommend sets verdict_detail='needs_one_charge_stop' only when 1 full charge stop covers required_km."""
+        n_evs = db.query(EVModel).count()
+        # With ml_p90=165 Wh/km:
+        #   Comet (16.44 kWh)   -> p10 = 99.6 km  (needs >1 stop for 275 km) -> None
+        #   Nexon (42.75 kWh)   -> p10 = 259.1 km (< 275, 2*259.1 >= 275)   -> needs_one_charge_stop
+        #   Harrier (71.25 kWh) -> p10 = 431.8 km (>= 275)                  -> None
+        route_250 = {**MOCK_ROUTE_INFO, "distance_km": 250.0}  # required_km = 275.0 (10% reserve)
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=route_250)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=_ml_stub(n_evs)):
+            resp = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "reserve_pct": 10.0,
+            })
+        assert resp.status_code == 200
+        by_name = {r["model_name"]: r for r in resp.json()["recommendations"]}
+        assert by_name["MG Comet EV"]["verdict"] == "Not suitable"
+        assert by_name["MG Comet EV"]["verdict_detail"] is None
+        assert by_name["Tata Nexon EV 45 kWh"]["verdict"] in ("Marginal", "Not suitable")
+        assert by_name["Tata Nexon EV 45 kWh"]["verdict_detail"] == "needs_one_charge_stop"
+        assert by_name["Tata Harrier EV AWD"]["verdict"] == "Suitable"
+        assert by_name["Tata Harrier EV AWD"]["verdict_detail"] is None

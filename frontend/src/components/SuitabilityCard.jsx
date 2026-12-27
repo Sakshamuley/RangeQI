@@ -47,6 +47,37 @@ function formatPrice(rec) {
   return 'Price not confirmed'
 }
 
+function summarizeDataQualityChips(routeDataQuality, evDataQuality) {
+  const chips = []
+  const routeReasons = routeDataQuality?.reasons ?? []
+  for (const r of routeReasons) {
+    const low = r.toLowerCase()
+    if (low.includes('osrm') || low.includes('straight-line') || low.includes('route')) {
+      chips.push('Fallback route')
+    } else if (low.includes('elevation') || low.includes('flat')) {
+      chips.push('Flat elevation')
+    } else if (low.includes('weather') || low.includes('temperature') || low.includes('season')) {
+      chips.push('Season-avg temp')
+    } else if (low.includes('ml')) {
+      chips.push('Physics fallback')
+    } else {
+      chips.push(r)
+    }
+  }
+  const evReasons = evDataQuality?.reasons ?? []
+  if (evReasons.length > 0) {
+    const shortNames = evReasons.map((r) => {
+      const low = r.toLowerCase()
+      if (low.includes('drag') || low.includes('(cd)')) return 'Cd'
+      if (low.includes('frontal')) return 'frontal area'
+      if (low.includes('usable battery')) return 'usable battery'
+      return r
+    })
+    chips.push(`Assumed specs (${shortNames.join(', ')})`)
+  }
+  return [...new Set(chips)]
+}
+
 export default function SuitabilityCard({
   rec,
   rank,
@@ -54,6 +85,7 @@ export default function SuitabilityCard({
   homeCharging = true,
   showTieBadge = false,
   hasFallbacks = false,
+  routeDataQuality = null,
   isSelected = false,
   disableCompare = false,
   onToggleCompare,
@@ -64,8 +96,11 @@ export default function SuitabilityCard({
   const [expanded, setExpanded] = useState(false)
 
   const bodyLabel = BODY_LABELS[rec.body_type] ?? rec.body_type
-  const hasAssumedSpecs = rec.data_quality && rec.data_quality.level !== 'high'
-  const chargingText = getChargingFrequencyText(rec, homeCharging)
+  const dqChips = summarizeDataQualityChips(routeDataQuality, rec.data_quality)
+  const needsOneChargeStop = rec.verdict_detail === 'needs_one_charge_stop'
+  const chargingText = needsOneChargeStop
+    ? 'Needs 1 full charge stop (estimate only)'
+    : getChargingFrequencyText(rec, homeCharging)
 
   // Honest cost display using backend trip energy & trip distance if available
   const tripDist = rec.carbon?.trip_distance_km
@@ -122,11 +157,6 @@ export default function SuitabilityCard({
                   Estimated route
                 </span>
               )}
-              {hasAssumedSpecs && (
-                <span className="rounded-full border border-caution bg-caution-tint px-2.5 py-0.5 text-xs font-medium text-caution-text">
-                  Some specs assumed
-                </span>
-              )}
               {rec.verified && (
                 <span className="rounded-full border border-accent bg-accent-tint px-2.5 py-0.5 text-xs font-medium text-accent-deep">
                   Specs checked
@@ -135,9 +165,43 @@ export default function SuitabilityCard({
             </div>
           </div>
 
-          <div className="shrink-0 self-start">
+          <div className="flex flex-col items-start gap-1.5 sm:items-end shrink-0 self-start">
             <VerdictBadge verdict={rec.verdict} />
+            {needsOneChargeStop && (
+              <span className="inline-flex items-center rounded-full border border-caution bg-caution-tint px-2.5 py-0.5 text-xs font-semibold text-caution-text">
+                1 charge stop
+              </span>
+            )}
           </div>
+        </div>
+
+        {/* Charge-stop honest note */}
+        {needsOneChargeStop && (
+          <p className="rounded-control border border-caution bg-caution-tint px-3.5 py-2 text-xs font-medium text-caution-text">
+            Needs 1 full charge stop on a bad day to cover {required_km} km with your reserve (estimate only — charger locations are not checked).
+          </p>
+        )}
+
+        {/* Data quality summary right near the verdict (no expansion required) */}
+        <div
+          aria-label="Data quality summary"
+          className="flex flex-wrap items-center gap-1.5 text-xs text-muted"
+        >
+          <span className="font-medium text-ink">Data quality:</span>
+          {dqChips.length > 0 ? (
+            dqChips.map((chip) => (
+              <span
+                key={chip}
+                className="rounded-chip border border-caution bg-caution-tint px-2 py-0.5 font-medium text-caution-text"
+              >
+                {chip}
+              </span>
+            ))
+          ) : (
+            <span className="rounded-chip border border-accent bg-accent-tint px-2 py-0.5 font-medium text-accent-deep">
+              Live route &amp; published specs
+            </span>
+          )}
         </div>
 
         {/* Range uncertainty band */}

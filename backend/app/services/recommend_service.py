@@ -202,6 +202,19 @@ def _verdict(
     return "Not suitable"
 
 
+def _verdict_detail(
+    p10_range: float,
+    required_km: float,
+) -> Literal["needs_one_charge_stop"] | None:
+    """
+    Return 'needs_one_charge_stop' when a single full battery (conservative P10 leg)
+    is below required_km, but one full charge stop (2 * P10 leg) covers required_km.
+    """
+    if p10_range < required_km and (2.0 * p10_range) >= required_km:
+        return "needs_one_charge_stop"
+    return None
+
+
 TIER_ORDER = {"Suitable": 0, "Marginal": 1, "Not suitable": 2}
 
 
@@ -393,6 +406,7 @@ def _evaluate_ev(
     p90_range = phys_range_km(ev, ml_p10)   # optimistic
 
     verd = _verdict(p10_range, p50_range, required_km)
+    verd_detail = _verdict_detail(p10_range, required_km)
     denom_km = max(required_km, 1.0)
     # Paper margin: M = (R10 - Dr) / Dr from conservative P10 range
     p10_margin_km  = round(p10_range - required_km, 1)
@@ -437,6 +451,7 @@ def _evaluate_ev(
             p90=round(p90_range, 1),
         ),
         verdict=verd,
+        verdict_detail=verd_detail,
         range_margin_km=p10_margin_km,
         range_margin_pct=p10_margin_pct,
         p50_margin_km=p50_margin_km,

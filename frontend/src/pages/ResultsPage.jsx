@@ -203,6 +203,7 @@ export default function ResultsPage() {
       homeCharging={homeCharging}
       showTieBadge={hasTieBadge(r)}
       hasFallbacks={hasFallbacks}
+      routeDataQuality={data_quality}
       isSelected={compareIds.includes(r.ev_model_id)}
       disableCompare={compareIds.length >= 3}
       onToggleCompare={toggleCompare}

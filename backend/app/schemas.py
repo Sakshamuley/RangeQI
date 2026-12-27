@@ -144,6 +144,7 @@ class EVRecommendResult(BaseModel):
     verified: bool = False
     predicted_range: RangeQuantiles
     verdict: Literal["Suitable", "Marginal", "Not suitable"]
+    verdict_detail: Literal["needs_one_charge_stop"] | None = None
     range_margin_km: float          # P10 conservative margin: R10 - Dr
     range_margin_pct: float         # P10 relative margin (%): (R10 - Dr) / Dr * 100
     p50_margin_km: float | None = None   # P50 expected margin: R50 - Dr
