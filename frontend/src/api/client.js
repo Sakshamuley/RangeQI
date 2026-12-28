@@ -60,6 +60,16 @@ export const predict = (payload) => api.post('/predict', payload).then((r) => r.
 export const geocode = (place) => api.get('/geocode', { params: { place } }).then((r) => r.data)
 
 // ── Catalogue ────────────────────────────────────────────────────────────────
+export const getEVModelsWithMeta = (params) =>
+  api.get('/ev-models', { params }).then((r) => {
+    const raw = r.headers?.['x-price-filter-excluded-null']
+    const parsed = raw != null ? parseInt(raw, 10) : 0
+    return {
+      models: r.data,
+      excludedNullCount: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+    }
+  })
+
 export const getEVModels = (params) => {
   const hasFilters = params && Object.values(params).some((v) => v != null && v !== '')
   if (hasFilters) {

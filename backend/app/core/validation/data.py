@@ -20,6 +20,8 @@ CALIBRATED_PARAMS_JSON = DATA_DIR / "calibrated_params.json"
 
 EV_SPECS: dict[str, dict[str, float]] = load_ev_specs()
 
+DEFAULT_USABLE_BATTERY_FRACTION = 0.95
+
 SCENARIO: dict[str, Any] = {
     "description": (
         "50% city (avg 35 km/h, urban stops) + 50% highway (avg 80 km/h, highway stops); "
@@ -77,34 +79,59 @@ def _predict_wh_per_km(
     return cf * city.total_wh_per_km + hw_fraction * hw.total_wh_per_km
 
 
+def _is_cross_check(row: dict[str, str]) -> bool:
+    """Return True if a validation CSV row is a cross-check (not an Autocar validation row)."""
+    case_type = (row.get("case_type") or "").strip().lower()
+    if case_type:
+        return case_type == "cross_check"
+    return (row.get("set") or "").strip().lower() == "cross_check"
+
+
+def _resolve_usable_battery_kwh(
+    ev_name: str,
+    battery_kwh: float,
+    ev_specs: dict[str, dict[str, float]],
+) -> float:
+    """Return usable battery kWh from EV specs; raise clearly if the EV is missing."""
+    if ev_name not in ev_specs:
+        raise ValueError(
+            f"Validation EV '{ev_name}' is missing from ev_models_seed.csv specs. "
+            "Add the EV to backend/data/ev_models_seed.csv before running validation."
+        )
+    usable = ev_specs[ev_name].get("usable_battery_kwh")
+    if usable is None:
+        return battery_kwh * DEFAULT_USABLE_BATTERY_FRACTION
+    return float(usable)
+
+
 def _load_validation_cases(csv_path: Path | None = None) -> list[dict]:
     """
-    Read Autocar rows from validation_cases.csv on the usable-battery basis
-    so calibration and validation match `simulator.range_km(ev, wh_per_km)`.
+    Read validation rows (excluding cross-checks) from validation_cases.csv on the
+    usable-battery basis so calibration and validation match `simulator.range_km(ev, wh_per_km)`.
     """
     path = csv_path or VALIDATION_CSV
     ev_specs = load_ev_specs()
     cases = []
     with open(path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
-            if "Gaadify" in row["ev_name"]:
+            if _is_cross_check(row):
                 continue
-            try:
-                claimed_km = float(row["midc_claimed_km"])
-                battery_kwh = float(row["battery_kwh"])
-                raw_csv_wh = float(row["measured_wh_per_km"])
-            except (ValueError, KeyError):
-                continue
-            ev_name = row["ev_name"]
-            tested_km = float(row["tested_km"]) if row.get("tested_km") else None
-            km_per_kwh = float(row["km_per_kwh"]) if row.get("km_per_kwh") else None
-            usable_kwh = float(ev_specs[ev_name]["usable_battery_kwh"]) if ev_name in ev_specs else battery_kwh * 0.95
-            if km_per_kwh and battery_kwh > 0:
-                wh_per_km = (usable_kwh / battery_kwh) * (1000.0 / km_per_kwh)
-            elif tested_km and tested_km > 0:
-                wh_per_km = usable_kwh * 1000.0 / tested_km
-            else:
-                wh_per_km = raw_csv_wh
+            ev_name = row["ev_name"].strip()
+            claimed_km = float(row["midc_claimed_km"])
+            battery_kwh = float(row["battery_kwh"])
+            if battery_kwh <= 0:
+                raise ValueError(f"{ev_name}: battery_kwh must be > 0, got {battery_kwh}")
+            km_per_kwh_raw = (row.get("km_per_kwh") or "").strip()
+            if not km_per_kwh_raw:
+                raise ValueError(
+                    f"{ev_name}: validation row requires 'km_per_kwh' to derive usable-basis Wh/km"
+                )
+            km_per_kwh = float(km_per_kwh_raw)
+            if km_per_kwh <= 0:
+                raise ValueError(f"{ev_name}: km_per_kwh must be > 0, got {km_per_kwh}")
+            tested_km = float(row["tested_km"]) if (row.get("tested_km") or "").strip() else None
+            usable_kwh = _resolve_usable_battery_kwh(ev_name, battery_kwh, ev_specs)
+            wh_per_km = (usable_kwh / battery_kwh) * (1000.0 / km_per_kwh)
             cases.append({
                 "ev_name": ev_name,
                 "battery_kwh": battery_kwh,
@@ -115,6 +142,8 @@ def _load_validation_cases(csv_path: Path | None = None) -> list[dict]:
                 "tested_km": tested_km,
                 "km_per_kwh": km_per_kwh,
                 "set": row["set"],
+                "case_type": (row.get("case_type") or "validation").strip(),
+                "source": (row.get("source") or "").strip(),
                 "source_url": row["source_url"],
                 "data_verified": row.get("data_verified", "false").strip().lower() == "true",
             })
@@ -125,34 +154,47 @@ def _load_gaadify_case(csv_path: Path | None = None) -> dict:
     """Read the Gaadify Tiago EV cross-check row from validation_cases.csv (usable-battery basis)."""
     path = csv_path or VALIDATION_CSV
     ev_specs = load_ev_specs()
+    target: dict[str, str] | None = None
+    fallback_row: dict[str, str] | None = None
     with open(path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
-            if "Gaadify" not in row["ev_name"]:
+            if not _is_cross_check(row):
                 continue
-            base_name = row["ev_name"].replace("[Gaadify]", "").strip()
-            battery_kwh = float(row["battery_kwh"])
-            tested_km = float(row["tested_km"])
-            usable_kwh = float(ev_specs[base_name]["usable_battery_kwh"]) if base_name in ev_specs else battery_kwh * 0.95
-            wh_per_km = usable_kwh * 1000.0 / tested_km
-            return {
-                "ev_name": base_name,
-                "battery_kwh": battery_kwh,
-                "usable_battery_kwh": usable_kwh,
-                "battery_basis": "usable",
-                "tested_km": tested_km,
-                "measured_wh_per_km": wh_per_km,
-                "source_url": row["source_url"],
-            }
-    raise ValueError(f"Gaadify row not found in {path}")
+            source = (row.get("source") or "").strip().lower()
+            if source == "gaadify":
+                target = row
+                break
+            if fallback_row is None:
+                fallback_row = row
+    if target is None:
+        target = fallback_row
+    if target is None:
+        raise ValueError(f"Cross-check row not found in {path}")
+    base_name = target["ev_name"].split("[", 1)[0].strip()
+    battery_kwh = float(target["battery_kwh"])
+    tested_km = float(target["tested_km"])
+    usable_kwh = _resolve_usable_battery_kwh(base_name, battery_kwh, ev_specs)
+    wh_per_km = usable_kwh * 1000.0 / tested_km
+    return {
+        "ev_name": base_name,
+        "battery_kwh": battery_kwh,
+        "usable_battery_kwh": usable_kwh,
+        "battery_basis": "usable",
+        "tested_km": tested_km,
+        "measured_wh_per_km": wh_per_km,
+        "source": (target.get("source") or "Gaadify").strip(),
+        "case_type": (target.get("case_type") or "cross_check").strip(),
+        "source_url": target["source_url"],
+    }
 
 
 def check_missing_independent_sources(csv_path: Path | None = None) -> list[str]:
-    """Return ev_names (Autocar rows) with empty 'independent_source_url'."""
+    """Return ev_names (validation rows, excluding cross-checks) with empty 'independent_source_url'."""
     path = csv_path or VALIDATION_CSV
     missing: list[str] = []
     with open(path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
-            if "Gaadify" in row["ev_name"]:
+            if _is_cross_check(row):
                 continue
             url = row.get("independent_source_url", "").strip()
             if not url:

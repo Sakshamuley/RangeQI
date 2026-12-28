@@ -6,12 +6,12 @@
   html {
     background-color: #F6F7F4;
     color: #10201A;
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
     scroll-behavior: smooth;
   }
 
   h1, h2, h3, h4 {
-    font-family: 'Space Grotesk', system-ui, sans-serif;
+    font-family: 'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif;
     letter-spacing: -0.02em;
   }
 

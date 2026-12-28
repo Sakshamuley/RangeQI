@@ -91,8 +91,13 @@ def _sample_new_row(**overrides) -> dict[str, str]:
 
 class TestSingleSourceCSV:
     def test_load_ev_specs_matches_seed_csv_count(self):
+        import csv
+
+        with open(SEED_CSV, newline="", encoding="utf-8") as f:
+            expected_count = sum(1 for _ in csv.DictReader(f))
         specs = load_ev_specs()
-        assert len(specs) == 16
+        assert len(specs) == expected_count
+        assert expected_count >= 16
         assert "MG Comet EV" in specs
         assert specs["MG Comet EV"]["kerb_weight_kg"] == pytest.approx(1045.0)
         assert specs["Tata Harrier EV AWD"]["battery_capacity_kwh"] == pytest.approx(75.0)
@@ -115,18 +120,19 @@ class TestUpsertAndProvenance:
         csv_copy = tmp_path / "ev_models_seed.csv"
         shutil.copy2(SEED_CSV, csv_copy)
 
-        # Initial upsert loads the 16 baseline EVs
+        # Initial upsert loads the baseline EVs from the seed CSV
+        baseline_count = len(load_ev_specs(csv_copy))
         counts1 = seed_ev_models(mem_db, csv_path=csv_copy)
-        assert counts1["inserted"] == 16
-        assert len(api_client.get("/api/ev-models").json()) == 16
+        assert counts1["inserted"] == baseline_count
+        assert len(api_client.get("/api/ev-models").json()) == baseline_count
 
-        # Add a 17th EV row to the temporary CSV and re-run upsert
+        # Add one more EV row to the temporary CSV and re-run upsert
         from scripts.add_ev import add_ev_row
         res = add_ev_row(_sample_new_row(), csv_path=csv_copy, db=mem_db, upsert_db=True)
-        assert res["upsert"] == {"inserted": 1, "updated": 0, "unchanged": 16, "rejected": 0}
+        assert res["upsert"] == {"inserted": 1, "updated": 0, "unchanged": baseline_count, "rejected": 0}
 
         models = api_client.get("/api/ev-models").json()
-        assert len(models) == 17
+        assert len(models) == baseline_count + 1
         added = next(m for m in models if m["model_name"] == "Test Photon EV")
         assert added["spec_source_url"] == "https://example.com/photon-specs"
         assert added["price_source_url"] == "https://example.com/photon-price"
@@ -157,9 +163,10 @@ class TestUpsertAndProvenance:
             "elevation_fallback": False,
             "weather_fallback": False,
         }
+        n_models = len(api_client.get("/api/ev-models").json())
         with patch("app.api.routes.get_full_route", new=AsyncMock(return_value=mock_route)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*17, [135.0]*17, [165.0]*17, True, [])):
+                   return_value=([110.0]*n_models, [135.0]*n_models, [165.0]*n_models, True, [])):
             resp = api_client.post("/api/recommend", json={
                 "route": {"start_lat": 18.5, "start_lon": 73.8, "end_lat": 19.0, "end_lon": 72.9},
             })

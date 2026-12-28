@@ -11,7 +11,7 @@
  */
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { geocode, getEVModels, recommend } from '../api/client'
+import { geocode, getEVModels, getEVModelsWithMeta, recommend } from '../api/client'
 import { formatApiError } from '../api/errors'
 import FineTuneSection from '../components/FineTuneSection'
 import GeocodeInput from '../components/GeocodeInput'
@@ -46,6 +46,7 @@ export default function InputPage() {
   const [priceMax, setPriceMax] = useState('')
   const [homeCharging, setHomeCharging] = useState(true)
   const [priceStats, setPriceStats] = useState(null)
+  const [priceFilterExcludedNull, setPriceFilterExcludedNull] = useState(0)
 
   // Progressive disclosure ("Fine-tune")
   const [showFineTune, setShowFineTune] = useState(false)
@@ -70,6 +71,43 @@ export default function InputPage() {
       .catch(() => {})
     return () => { active = false }
   }, [])
+
+  useEffect(() => {
+    const pMin = priceMin !== '' ? parseFloat(priceMin) : null
+    const pMax = priceMax !== '' ? parseFloat(priceMax) : null
+    const hasValidPriceFilter =
+      (pMin != null && !Number.isNaN(pMin) && pMin >= 0) ||
+      (pMax != null && !Number.isNaN(pMax) && pMax >= 0)
+    if (!hasValidPriceFilter || (pMin != null && pMax != null && pMin > pMax)) {
+      return undefined
+    }
+    let active = true
+    const timer = setTimeout(() => {
+      const params = {}
+      if (bodyType) params.body_type = bodyType
+      if (pMin != null && !Number.isNaN(pMin) && pMin >= 0) params.price_min = pMin
+      if (pMax != null && !Number.isNaN(pMax) && pMax >= 0) params.price_max = pMax
+      getEVModelsWithMeta(params)
+        .then(({ excludedNullCount }) => {
+          if (active) setPriceFilterExcludedNull(excludedNullCount)
+        })
+        .catch(() => {
+          if (active) setPriceFilterExcludedNull(0)
+        })
+    }, 250)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [bodyType, priceMin, priceMax])
+
+  const parsedPriceMin = priceMin !== '' ? parseFloat(priceMin) : null
+  const parsedPriceMax = priceMax !== '' ? parseFloat(priceMax) : null
+  const hasValidPriceRange =
+    ((parsedPriceMin != null && !Number.isNaN(parsedPriceMin) && parsedPriceMin >= 0) ||
+      (parsedPriceMax != null && !Number.isNaN(parsedPriceMax) && parsedPriceMax >= 0)) &&
+    !(parsedPriceMin != null && parsedPriceMax != null && parsedPriceMin > parsedPriceMax)
+  const activeExcludedNull = hasValidPriceRange ? priceFilterExcludedNull : 0
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -315,15 +353,27 @@ export default function InputPage() {
             </div>
           </div>
 
-          {priceStats && priceStats.nullPriceCount > 0 && (
-            <div className="flex items-start gap-2 rounded-control border border-caution bg-caution-tint px-3.5 py-2.5 text-xs font-medium text-caution-text">
+          {activeExcludedNull > 0 ? (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-control border border-caution bg-caution-tint px-3.5 py-2.5 text-xs font-medium text-caution-text"
+            >
               <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
               <p>
-                {priceStats.nullPriceCount === priceStats.total
-                  ? `Note: ex-showroom prices for all ${priceStats.total} EVs are currently unpublished in our database. Price filters will be skipped with a warning and all EVs shown as "Price not confirmed".`
-                  : `Note: ex-showroom prices are unpublished for ${priceStats.nullPriceCount} of ${priceStats.total} EVs in our database. Price filters exclude EVs without a published price and show a warning.`}
+                {activeExcludedNull} EV(s) excluded from this price filter because ex-showroom price is not yet published.
               </p>
             </div>
+          ) : (
+            priceStats && priceStats.nullPriceCount > 0 && (
+              <div className="flex items-start gap-2 rounded-control border border-caution bg-caution-tint px-3.5 py-2.5 text-xs font-medium text-caution-text">
+                <AlertIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                <p>
+                  {priceStats.nullPriceCount === priceStats.total
+                    ? `Note: ex-showroom prices for all ${priceStats.total} EVs are currently unpublished in our database. Price filters will be skipped with a warning and all EVs shown as "Price not confirmed".`
+                    : `Note: ex-showroom prices are unpublished for ${priceStats.nullPriceCount} of ${priceStats.total} EVs in our database. Price filters exclude EVs without a published price and show a warning.`}
+                </p>
+              </div>
+            )
           )}
 
           <div>

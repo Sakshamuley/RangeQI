@@ -5,6 +5,7 @@ import ResultsPage from './pages/ResultsPage'
 import BenchmarkPage from './pages/BenchmarkPage'
 import HistoryPage from './pages/HistoryPage'
 import AboutPage from './pages/AboutPage'
+import { ESTIMATE_DISCLAIMER } from './lib/disclaimers'
 
 const PRIMARY_LINKS = [
   { to: '/', label: 'Plan my route', end: true, hash: null },
@@ -212,7 +213,7 @@ export default function App() {
         <div className="mx-auto max-w-5xl space-y-4 px-4 py-6 text-sm text-muted md:px-6">
           <p className="rounded-control border border-line bg-ground px-3.5 py-2.5 text-xs leading-relaxed text-muted">
             <strong className="font-semibold text-ink">Important:</strong>{' '}
-            Ranges shown are modelled estimates, validated on 16 road tests — not guarantees.
+            {ESTIMATE_DISCLAIMER}{' '}
             Actual range varies with traffic, driving style, terrain, battery condition, and weather.
             Searches are anonymous and stored trips are purged after 30 days.
           </p>

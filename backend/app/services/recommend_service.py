@@ -202,6 +202,19 @@ def _verdict(
     return "Not suitable"
 
 
+def _verdict_detail(
+    p10_range: float,
+    required_km: float,
+) -> Literal["needs_one_charge_stop"] | None:
+    """
+    Return 'needs_one_charge_stop' when a single full battery (conservative P10 leg)
+    is below required_km, but one full charge stop (2 * P10 leg) covers required_km.
+    """
+    if p10_range < required_km and (2.0 * p10_range) >= required_km:
+        return "needs_one_charge_stop"
+    return None
+
+
 TIER_ORDER = {"Suitable": 0, "Marginal": 1, "Not suitable": 2}
 
 
@@ -393,6 +406,7 @@ def _evaluate_ev(
     p90_range = phys_range_km(ev, ml_p10)   # optimistic
 
     verd = _verdict(p10_range, p50_range, required_km)
+    verd_detail = _verdict_detail(p10_range, required_km)
     denom_km = max(required_km, 1.0)
     # Paper margin: M = (R10 - Dr) / Dr from conservative P10 range
     p10_margin_km  = round(p10_range - required_km, 1)
@@ -437,6 +451,7 @@ def _evaluate_ev(
             p90=round(p90_range, 1),
         ),
         verdict=verd,
+        verdict_detail=verd_detail,
         range_margin_km=p10_margin_km,
         range_margin_pct=p10_margin_pct,
         p50_margin_km=p50_margin_km,
@@ -684,7 +699,6 @@ def recommend(
     candidate_count_before_price = len(evs)
 
     null_price_excluded = 0
-    price_filter_skipped_all_null = False
     price_filter_active = req.price_min_lakh is not None or req.price_max_lakh is not None
     if price_filter_active:
         filtered = []
@@ -698,7 +712,6 @@ def recommend(
                 continue
             filtered.append(ev)
         if candidate_count_before_price > 0 and null_price_excluded == candidate_count_before_price:
-            price_filter_skipped_all_null = True
             fallback_warnings.append(
                 "Price filter could not be applied because ex-showroom prices are not yet "
                 f"published for any matching EV. Showing all {candidate_count_before_price} "
@@ -750,15 +763,15 @@ def recommend(
             "No EV could be evaluated. Check that all required physics specs are populated."
         )
     elif not evs:
-        if price_filter_active and not price_filter_skipped_all_null and candidate_count_before_price > 0 and null_price_excluded == candidate_count_before_price:
-            fallback_warnings.append(
-                "No EVs match the given filters because all candidate EVs currently have NULL prices."
-            )
-        else:
-            fallback_warnings.append("No EVs match the given filters.")
+        fallback_warnings.append("No EVs match the given filters.")
 
     # ── 5. Assign tie groups then sort ────────────────────────────────────────
     has_published_price = any(r.ex_showroom_price_lakh is not None for r in results)
+    if req.rank_by == "price" and results and not has_published_price:
+        fallback_warnings.append(
+            "Ranking by price was requested, but ex-showroom prices are not yet "
+            "published for any matching EV; ordering fell back to energy use."
+        )
     effective_rank_by: RankBy = req.rank_by or ("price" if has_published_price else "energy")
     results = _assign_tie_groups(results, required_km=required_km)
     results = _sort_with_tiebreak(results, rank_by=effective_rank_by)

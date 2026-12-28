@@ -261,4 +261,50 @@ describe('ResultsPage', () => {
     expect(screen.getByText(/prices aren't confirmed yet/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Widen budget/i })).not.toBeInTheDocument()
   })
+
+  it('shows 1 charge stop note and surfaces route + assumed-spec data quality near each verdict', async () => {
+    client.getScan.mockResolvedValueOnce({
+      id: 101,
+      created_at: '2026-12-27T10:00:00',
+      input: { round_trip: false },
+      output: {
+        ...FOUR_EV_OUTPUT,
+        scan_id: 101,
+        required_km: 200.0,
+        data_quality: {
+          level: 'low',
+          note: 'Fallbacks active',
+          reasons: [
+            'OSRM routing unavailable (straight-line × 1.3 fallback used)',
+            'Open-Elevation unavailable (flat 0 m gradient fallback used)',
+            'OpenWeatherMap unavailable (seasonal temperature fallback used)',
+          ],
+        },
+        recommendations: [
+          {
+            ...makeRec({ id: 1, name: 'Tata Tiago EV 24 kWh', verdict: 'Not suitable', price: 9.74, p10: 140, p50: 175, p90: 210, margin: -60, energy: 15.0 }),
+            verdict_detail: 'needs_one_charge_stop',
+            data_quality: {
+              level: 'low',
+              note: 'Estimated specs',
+              reasons: ['drag coefficient (Cd) assumed', 'usable battery assumed (0.95 × nominal)'],
+            },
+          },
+        ],
+      },
+    })
+    renderResults('/results/101')
+    await screen.findByText(/Your route verdict/i)
+
+    const topSection = screen.getByRole('region', { name: /Top picks/i })
+    expect(within(topSection).getByText('1 charge stop')).toBeInTheDocument()
+    expect(within(topSection).getByText(/Needs 1 full charge stop on a bad day/i)).toBeInTheDocument()
+    expect(within(topSection).getByText(/charger locations are not checked/i)).toBeInTheDocument()
+
+    const dqRow = within(topSection).getByLabelText(/Data quality summary/i)
+    expect(within(dqRow).getByText('Fallback route')).toBeInTheDocument()
+    expect(within(dqRow).getByText('Flat elevation')).toBeInTheDocument()
+    expect(within(dqRow).getByText('Season-avg temp')).toBeInTheDocument()
+    expect(within(dqRow).getByText(/Assumed specs \(Cd, usable battery\)/i)).toBeInTheDocument()
+  })
 })

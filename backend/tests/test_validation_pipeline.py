@@ -38,10 +38,9 @@ class TestValidationCSV:
     def test_csv_exists(self):
         assert VALIDATION_CSV.exists(), f"validation_cases.csv not found at {VALIDATION_CSV}"
 
-    def test_loads_16_autocar_cases(self):
+    def test_loads_all_validation_cases(self):
         cases = _load_validation_cases()
-        autocar = [c for c in cases]
-        assert len(autocar) == 16, f"Expected 16 Autocar cases, got {len(autocar)}"
+        assert len(cases) == 17, f"Expected 17 validation cases, got {len(cases)}"
 
     def test_all_have_measured_wh_per_km(self):
         for c in _load_validation_cases():
@@ -52,10 +51,10 @@ class TestValidationCSV:
         calib = [c for c in cases if c["ev_name"] in CALIBRATION_CASES]
         assert len(calib) == 5, f"Expected 5 calibration cases, got {len(calib)}"
 
-    def test_eleven_test_cases(self):
+    def test_test_cases_count(self):
         cases = _load_validation_cases()
         test = [c for c in cases if c["ev_name"] not in CALIBRATION_CASES]
-        assert len(test) == 11, f"Expected 11 test cases, got {len(test)}"
+        assert len(test) == len(cases) - len(CALIBRATION_CASES)
 
     def test_calibration_set_contains_expected_evs(self):
         expected = {
@@ -90,6 +89,83 @@ class TestValidationCSV:
             assert c["ev_name"] in EV_SPECS, (
                 f"No physics specs for '{c['ev_name']}' in EV_SPECS"
             )
+
+    def test_km_per_kwh_and_tested_km_agree(self):
+        """Usable-basis Wh/km from km_per_kwh agrees with tested_km within rounding tolerance."""
+        cases = _load_validation_cases()
+        for c in cases:
+            assert c["km_per_kwh"] is not None and c["km_per_kwh"] > 0
+            assert c["tested_km"] is not None and c["tested_km"] > 0
+            via_km_per_kwh = (c["usable_battery_kwh"] / c["battery_kwh"]) * (1000.0 / c["km_per_kwh"])
+            via_tested_km = c["usable_battery_kwh"] * 1000.0 / c["tested_km"]
+            assert abs(via_km_per_kwh - via_tested_km) < 1.5, (
+                f"{c['ev_name']}: km_per_kwh basis ({via_km_per_kwh:.2f}) vs "
+                f"tested_km basis ({via_tested_km:.2f})"
+            )
+
+    def test_missing_ev_in_specs_raises_clear_error(self, tmp_path):
+        import csv
+
+        with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        fieldnames = list(rows[0].keys())
+        bad_row = dict(rows[0])
+        bad_row["ev_name"] = "Nonexistent Phantom EV"
+        custom_csv = tmp_path / "missing_ev.csv"
+        with open(custom_csv, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=fieldnames)
+            w.writeheader()
+            w.writerow(bad_row)
+        with pytest.raises(ValueError, match="missing from ev_models_seed.csv"):
+            _load_validation_cases(custom_csv)
+
+    def test_missing_km_per_kwh_raises_clear_error(self, tmp_path):
+        import csv
+
+        with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        fieldnames = list(rows[0].keys())
+        bad_row = dict(rows[0])
+        bad_row["km_per_kwh"] = ""
+        custom_csv = tmp_path / "missing_km_per_kwh.csv"
+        with open(custom_csv, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=fieldnames)
+            w.writeheader()
+            w.writerow(bad_row)
+        with pytest.raises(ValueError, match="km_per_kwh"):
+            _load_validation_cases(custom_csv)
+
+    def test_per_case_result_requires_usable_battery_kwh(self):
+        case_missing = {
+            "ev_name": "MG Comet EV",
+            "battery_kwh": 17.3,
+            "measured_wh_per_km": 85.1,
+            "claimed_km": 230.0,
+            "set": "calibration",
+            "source_url": "https://example.com",
+            "data_verified": True,
+        }
+        with pytest.raises(KeyError, match="usable_battery_kwh"):
+            _per_case_result(case_missing, PRIOR_CONFIG)
+
+    def test_csv_measured_wh_per_km_matches_usable_basis(self):
+        import csv
+
+        from app.core.ev_catalog import load_ev_specs
+
+        specs = load_ev_specs()
+        with open(VALIDATION_CSV, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                csv_wh = float(row["measured_wh_per_km"])
+                if row["case_type"].strip() == "cross_check":
+                    base_name = row["ev_name"].split("[", 1)[0].strip()
+                    expected = specs[base_name]["usable_battery_kwh"] * 1000.0 / float(row["tested_km"])
+                else:
+                    usable = specs[row["ev_name"]]["usable_battery_kwh"]
+                    expected = (usable / float(row["battery_kwh"])) * (1000.0 / float(row["km_per_kwh"]))
+                assert abs(csv_wh - expected) < 0.1, (
+                    f"{row['ev_name']}: CSV measured_wh_per_km={csv_wh} vs usable basis={expected:.2f}"
+                )
 
 
 # ── 2. Prediction function ────────────────────────────────────────────────────
@@ -313,9 +389,9 @@ class TestRunValidation:
         for key in required:
             assert key in result, f"Missing top-level key '{key}'"
 
-    def test_results_has_16_entries(self, tmp_path, monkeypatch):
+    def test_results_count_matches_validation_cases(self, tmp_path, monkeypatch):
         result = self._run(tmp_path, monkeypatch)
-        assert len(result["results"]) == 16
+        assert len(result["results"]) == len(_load_validation_cases())
 
     def test_calibration_mape_below_prior(self, tmp_path, monkeypatch):
         """Calibrated MAPE on calibration set must be below the prior MAPE."""

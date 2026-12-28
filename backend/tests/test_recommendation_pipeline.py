@@ -96,6 +96,11 @@ def client(db):
         yield c
 
 
+def _ml_stub(n: int):
+    """Deterministic ML quantile stub sized to `n` candidate EVs."""
+    return ([110.0] * n, [135.0] * n, [165.0] * n, True, [])
+
+
 # ── Mock route info ────────────────────────────────────────────────────────────
 
 MOCK_ROUTE_INFO = {
@@ -286,30 +291,33 @@ class TestRecommendEndpoint:
             "round_trip": False,
         }
 
-    def test_returns_200(self, client):
+    def test_returns_200(self, client, db):
+        n_evs = db.query(EVModel).count()
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json=self._base_body())
         assert resp.status_code == 200
 
-    def test_response_has_required_fields(self, client):
+    def test_response_has_required_fields(self, client, db):
+        n_evs = db.query(EVModel).count()
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json=self._base_body())
         data = resp.json()
         for key in ("scan_id", "trip_distance_km", "required_km",
                     "feasible_count", "recommendations"):
             assert key in data, f"Missing key: {key}"
 
-    def test_recommendations_sorted_by_verdict_then_margin(self, client):
+    def test_recommendations_sorted_by_verdict_then_margin(self, client, db):
+        n_evs = db.query(EVModel).count()
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json={**self._base_body(), "rank_by": "margin"})
         recs = resp.json()["recommendations"]
         tier = {"Suitable": 0, "Marginal": 1, "Not suitable": 2}
@@ -323,44 +331,49 @@ class TestRecommendEndpoint:
             else:
                 assert t_curr <= t_next, "Tiers must be in Suitable→Marginal→Not suitable order"
 
-    def test_body_type_filter(self, client):
+    def test_body_type_filter(self, client, db):
         body = self._base_body()
         body["body_type"] = "hatchback"
+        n_match = db.query(EVModel).filter(EVModel.body_type == "hatchback").count()
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*1, [135.0]*1, [165.0]*1, True, [])):
+                   return_value=_ml_stub(n_match)):
             resp = client.post("/api/recommend", json=body)
         recs = resp.json()["recommendations"]
+        assert len(recs) == n_match
         assert all(r["body_type"] == "hatchback" for r in recs)
 
-    def test_reserve_pct_affects_required_km(self, client):
+    def test_reserve_pct_affects_required_km(self, client, db):
+        n_evs = db.query(EVModel).count()
         body_10 = {**self._base_body(), "reserve_pct": 10.0}
         body_20 = {**self._base_body(), "reserve_pct": 20.0}
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             r10 = client.post("/api/recommend", json=body_10).json()
             r20 = client.post("/api/recommend", json=body_20).json()
         assert r20["required_km"] > r10["required_km"]
 
-    def test_round_trip_doubles_trip_distance(self, client):
+    def test_round_trip_doubles_trip_distance(self, client, db):
+        n_evs = db.query(EVModel).count()
         body_ow = {**self._base_body(), "round_trip": False}
         body_rt = {**self._base_body(), "round_trip": True}
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             r_ow = client.post("/api/recommend", json=body_ow).json()
             r_rt = client.post("/api/recommend", json=body_rt).json()
         assert abs(r_rt["trip_distance_km"] - 2 * r_ow["trip_distance_km"]) < 0.1
 
-    def test_per_result_has_energy_breakdown(self, client):
+    def test_per_result_has_energy_breakdown(self, client, db):
+        n_evs = db.query(EVModel).count()
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json=self._base_body())
         for r in resp.json()["recommendations"]:
             bd = r["energy_breakdown"]
@@ -369,22 +382,24 @@ class TestRecommendEndpoint:
                          "hvac_wh_per_km", "total_wh_per_km"):
                 assert term in bd, f"Missing breakdown term: {term}"
 
-    def test_fallback_warnings_surfaced(self, client):
+    def test_fallback_warnings_surfaced(self, client, db):
+        n_evs = db.query(EVModel).count()
         route_with_warning = dict(MOCK_ROUTE_INFO,
                                   fallback_warnings=["Weather API unavailable; using season average."],
                                   weather_fallback=True)
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=route_with_warning)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json=self._base_body())
         assert len(resp.json()["fallback_warnings"]) > 0
 
     def test_scan_id_returned_and_persisted(self, client, db):
+        n_evs = db.query(EVModel).count()
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json=self._base_body())
         scan_id = resp.json()["scan_id"]
         assert scan_id is not None
@@ -393,17 +408,18 @@ class TestRecommendEndpoint:
         scan = db.query(PredictionScan).filter(PredictionScan.id == scan_id).first()
         assert scan is not None
 
-    def test_null_price_warning_when_price_filter_applied(self, client):
+    def test_null_price_warning_when_price_filter_applied(self, client, db):
+        n_evs = db.query(EVModel).count()
         body = {**self._base_body(), "price_min_lakh": 10.0, "price_max_lakh": 50.0}
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json=body)
         assert resp.status_code == 200
         data = resp.json()
         # All candidate prices are NULL → do NOT wipe out results; skip price filter and warn clearly
-        assert len(data["recommendations"]) == 3
+        assert len(data["recommendations"]) == n_evs
         warnings = data["fallback_warnings"]
         assert any("price filter could not be applied" in w.lower() for w in warnings)
 
@@ -506,12 +522,13 @@ class TestPhase6Ranking:
         assert feasible == 1
         assert marginal == 1
 
-    def test_marginal_count_in_response(self, client):
+    def test_marginal_count_in_response(self, client, db):
         """RecommendResponse must include marginal_count."""
+        n_evs = db.query(EVModel).count()
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json={
                 "route": {
                     "start_lat": 18.5204, "start_lon": 73.8567,
@@ -673,17 +690,18 @@ class TestPhase6Ranking:
         closest_ids = {r.ev_model_id for r in closest}
         assert 3 in closest_ids and 1 in closest_ids and 2 in closest_ids
 
-    def test_no_suitable_in_response(self, client):
+    def test_no_suitable_in_response(self, client, db):
         """When no EV is Suitable, fallback_warnings should mention it."""
         # Use very large required_km (small range) so all EVs are Not suitable
         # Set reserve_pct so required_km > any EV's range
+        n_evs = db.query(EVModel).count()
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value={
                        **MOCK_ROUTE_INFO,
                        "distance_km": 999.0,  # huge distance → all Not suitable
                    })), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json={
                 "route": {
                     "start_lat": 18.5204, "start_lon": 73.8567,
@@ -701,12 +719,13 @@ class TestPhase6Ranking:
         assert any("No EV" in w or "Suitable" in w or "closest" in w.lower()
                    for w in data["fallback_warnings"])
 
-    def test_response_has_tie_group_field(self, client):
+    def test_response_has_tie_group_field(self, client, db):
         """Each recommendation should have a tie_group field."""
+        n_evs = db.query(EVModel).count()
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json={
                 "route": {
                     "start_lat": 18.5204, "start_lon": 73.8567,
@@ -748,12 +767,13 @@ class TestPhase6Ranking:
         assert data["marginal_count"] == 0
         assert any("no ev" in w.lower() for w in data["fallback_warnings"])
 
-    def test_round_trip_ranking_and_counts(self, client):
+    def test_round_trip_ranking_and_counts(self, client, db):
         """Round trip doubles required_km and updates Suitable/Marginal/Not suitable verdicts."""
+        n_evs = db.query(EVModel).count()
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             one_way = client.post("/api/recommend", json={
                 "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
                 "round_trip": False,
@@ -780,7 +800,7 @@ class TestPhase6Ranking:
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0], [135.0], [165.0], True, [])):
+                   return_value=_ml_stub(1)):
             resp = client.post("/api/recommend", json={
                 "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
                 "price_min_lakh": 15.0,
@@ -791,10 +811,55 @@ class TestPhase6Ranking:
         assert [r["model_name"] for r in data["recommendations"]] == ["Tata Nexon EV 45 kWh"]
         assert data["recommendations"][0]["price_assumed"] is False
         assert data["recommendations"][0]["price_date"] == "2026-10"
-        assert any("excluded from price filter" in w.lower() for w in data["fallback_warnings"])
+        assert any("1 ev(s) excluded from price filter" in w.lower() for w in data["fallback_warnings"])
+
+    def test_rank_by_price_with_all_null_prices_warns_and_uses_energy(self, client, db):
+        """Explicit rank_by='price' when all candidate prices are NULL warns and sorts by energy."""
+        n_evs = db.query(EVModel).count()
+        short_route = {**MOCK_ROUTE_INFO, "distance_km": 40.0}
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=short_route)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=_ml_stub(n_evs)):
+            resp = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "rank_by": "price",
+            })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data["recommendations"]) == n_evs
+        energies = [r["trip_energy_kwh"] for r in data["recommendations"]]
+        assert energies == sorted(energies)
+        assert any("ranking by price was requested" in w.lower() for w in data["fallback_warnings"])
+
+    def test_price_filter_skipped_when_body_type_narrows_to_all_null_prices(self, client, db):
+        """If body_type leaves only NULL-price EVs (even while other body types are priced), skip price filter and warn."""
+        nexon = db.query(EVModel).filter(EVModel.model_name == "Tata Nexon EV 45 kWh").first()
+        nexon.ex_showroom_price_lakh = 16.99
+        nexon.price_assumed = False
+        db.commit()
+
+        n_hatch = db.query(EVModel).filter(EVModel.body_type == "hatchback").count()
+        assert n_hatch > 0
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=_ml_stub(n_hatch)):
+            resp = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "body_type": "hatchback",
+                "price_min_lakh": 10.0,
+                "price_max_lakh": 50.0,
+            })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data["recommendations"]) == n_hatch
+        assert all(r["body_type"] == "hatchback" for r in data["recommendations"])
+        assert any("price filter could not be applied" in w.lower() for w in data["fallback_warnings"])
 
     def test_recommend_endpoint_rank_by_price_and_energy(self, client, db):
         """POST /api/recommend honours rank_by='price' and 'energy' within Suitable tier."""
+        n_evs = db.query(EVModel).count()
         comet = db.query(EVModel).filter(EVModel.model_name == "MG Comet EV").first()
         nexon = db.query(EVModel).filter(EVModel.model_name == "Tata Nexon EV 45 kWh").first()
         harrier = db.query(EVModel).filter(EVModel.model_name == "Tata Harrier EV AWD").first()
@@ -803,11 +868,11 @@ class TestPhase6Ranking:
         harrier.ex_showroom_price_lakh = 28.0
         db.commit()
 
-        short_route = {**MOCK_ROUTE_INFO, "distance_km": 40.0}  # all 3 Suitable
+        short_route = {**MOCK_ROUTE_INFO, "distance_km": 40.0}  # all Suitable
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=short_route)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             by_price = client.post("/api/recommend", json={
                 "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
                 "rank_by": "price",
@@ -827,11 +892,12 @@ class TestPhase6Ranking:
 
     def test_recommend_default_rank_by_favors_price_when_present_else_energy(self, client, db):
         """Omitting rank_by defaults to 'energy' when all prices are NULL, and 'price' once any price exists."""
+        n_evs = db.query(EVModel).count()
         short_route = {**MOCK_ROUTE_INFO, "distance_km": 40.0}
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=short_route)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             no_prices = client.post("/api/recommend", json={
                 "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
             }).json()
@@ -854,6 +920,7 @@ class TestPhase6Ranking:
 
     def test_data_quality_notes_for_fallbacks_and_assumed_specs(self, client, db):
         """Response and EVs include structured data_quality notes for fallbacks and assumed specs."""
+        n_evs = db.query(EVModel).count()
         route_with_fallbacks = {
             **MOCK_ROUTE_INFO,
             "fallback_warnings": [
@@ -867,7 +934,7 @@ class TestPhase6Ranking:
         with patch("app.api.routes.get_full_route",
                    new=AsyncMock(return_value=route_with_fallbacks)), \
              patch("app.services.recommend_service._predict_all_evs_vectorised",
-                   return_value=([110.0]*3, [135.0]*3, [165.0]*3, True, [])):
+                   return_value=_ml_stub(n_evs)):
             resp = client.post("/api/recommend", json={
                 "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
             })
@@ -879,3 +946,38 @@ class TestPhase6Ranking:
         assert ev_dq["level"] == "low"
         assert len(ev_dq["reasons"]) == 3
         assert any("area" in w.lower() for w in data["recommendations"][0]["warnings"])
+
+    def test_verdict_detail_needs_one_charge_stop_boundary(self):
+        """needs_one_charge_stop iff p10_range < required_km <= 2 * p10_range."""
+        from app.services.recommend_service import _verdict_detail
+
+        assert _verdict_detail(p10_range=200.0, required_km=200.0) is None
+        assert _verdict_detail(p10_range=250.0, required_km=200.0) is None
+        assert _verdict_detail(p10_range=199.9, required_km=200.0) == "needs_one_charge_stop"
+        assert _verdict_detail(p10_range=100.0, required_km=200.0) == "needs_one_charge_stop"
+        assert _verdict_detail(p10_range=99.9, required_km=200.0) is None
+
+    def test_recommend_returns_needs_one_charge_stop_detail(self, client, db):
+        """POST /api/recommend sets verdict_detail='needs_one_charge_stop' only when 1 full charge stop covers required_km."""
+        n_evs = db.query(EVModel).count()
+        # With ml_p90=165 Wh/km:
+        #   Comet (16.44 kWh)   -> p10 = 99.6 km  (needs >1 stop for 275 km) -> None
+        #   Nexon (42.75 kWh)   -> p10 = 259.1 km (< 275, 2*259.1 >= 275)   -> needs_one_charge_stop
+        #   Harrier (71.25 kWh) -> p10 = 431.8 km (>= 275)                  -> None
+        route_250 = {**MOCK_ROUTE_INFO, "distance_km": 250.0}  # required_km = 275.0 (10% reserve)
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=route_250)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=_ml_stub(n_evs)):
+            resp = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "reserve_pct": 10.0,
+            })
+        assert resp.status_code == 200
+        by_name = {r["model_name"]: r for r in resp.json()["recommendations"]}
+        assert by_name["MG Comet EV"]["verdict"] == "Not suitable"
+        assert by_name["MG Comet EV"]["verdict_detail"] is None
+        assert by_name["Tata Nexon EV 45 kWh"]["verdict"] in ("Marginal", "Not suitable")
+        assert by_name["Tata Nexon EV 45 kWh"]["verdict_detail"] == "needs_one_charge_stop"
+        assert by_name["Tata Harrier EV AWD"]["verdict"] == "Suitable"
+        assert by_name["Tata Harrier EV AWD"]["verdict_detail"] is None

@@ -1,16 +1,16 @@
 {
-  "ml_target": "ratio",
+  "ml_target": "energy",
   "model_metadata": {
-    "version": "ratio-20261225T134526Z-1a56b3fc",
-    "created_at": "2026-12-25T13:45:26.275733+00:00",
-    "git_commit": "d9e701c",
-    "ev_specs_hash": "1a56b3fc6668cee9cf0d47e7a0245cfb2525d10863b416aae50c10ff594a8d5a",
+    "version": "energy-20261227T121946Z-cfb71142",
+    "created_at": "2026-12-27T12:19:46.194191+00:00",
+    "git_commit": "091100b",
+    "ev_specs_hash": "cfb71142f38b56b95aace5ee57e361234245b54e6cf6082058aee5b86dcb5f29",
     "calibrated_params_hash": "33a0f313a975d75936082f012e978daf38f3b40b3e840e988874a5960c4e9ff4",
-    "training_row_count": 4800,
-    "ml_target": "ratio"
+    "training_row_count": 5100,
+    "ml_target": "energy"
   },
-  "training_rows": 4800,
-  "n_evs": 16,
+  "training_rows": 5100,
+  "n_evs": 17,
   "ev_names": [
     "Citroen eC3",
     "Hyundai Creta Electric LR",
@@ -25,6 +25,7 @@
     "Tata Harrier EV AWD",
     "Tata Nexon EV 40.5 kWh",
     "Tata Nexon EV 45 kWh",
+    "Tata Punch EV 40 kWh",
     "Tata Tiago EV 24 kWh",
     "Tata Tigor EV",
     "VinFast VF7 AWD"
@@ -49,108 +50,107 @@
     "headwind_mps",
     "num_passengers",
     "ac_on",
-    "driving_style_code",
-    "e0_wh_per_km"
+    "driving_style_code"
   ],
   "cv_strategy": "GroupKFold(n_splits=4) by ev_name",
   "quantile_models": {
     "p10": {
       "alpha": 0.1,
-      "target": "p10_ratio",
-      "cv_mae_wh_per_km": 3.4424,
+      "target": "p10_wh_per_km",
+      "cv_mae_wh_per_km": 9.5462,
       "cv_mae_folds": [
-        3.3278,
-        3.2093,
-        3.6415,
-        3.5909
+        10.2955,
+        8.6079,
+        8.7865,
+        10.495
       ],
-      "pinball_loss_target": 0.011433,
-      "pinball_loss": 1.68637
+      "pinball_loss_target": 5.547837,
+      "pinball_loss": 5.54784
     },
     "p50": {
       "alpha": 0.5,
-      "target": "p50_ratio",
-      "cv_mae_wh_per_km": 2.7046,
+      "target": "p50_wh_per_km",
+      "cv_mae_wh_per_km": 10.2729,
       "cv_mae_folds": [
-        2.5668,
-        2.4926,
-        2.9398,
-        2.819
+        11.4319,
+        8.9743,
+        9.3675,
+        11.318
       ],
-      "pinball_loss_target": 0.009101,
-      "pinball_loss": 1.34698
+      "pinball_loss_target": 5.13147,
+      "pinball_loss": 5.13147
     },
     "p90": {
       "alpha": 0.9,
-      "target": "p90_ratio",
-      "cv_mae_wh_per_km": 3.7884,
+      "target": "p90_wh_per_km",
+      "cv_mae_wh_per_km": 11.4895,
       "cv_mae_folds": [
-        3.6456,
-        3.6232,
-        3.9168,
-        3.9679
+        13.0598,
+        9.9405,
+        10.4036,
+        12.5541
       ],
-      "pinball_loss_target": 0.012885,
-      "pinball_loss": 1.88126
+      "pinball_loss_target": 4.742556,
+      "pinball_loss": 4.74256
     }
   },
   "p50_metrics_simulated": {
     "label": "simulated",
     "scope": "GroupKFold OOF on development EVs",
-    "n_rows": 3900,
-    "n_evs": 13,
-    "mae": 2.694,
-    "rmse": 3.4343,
-    "r2": 0.9931
+    "n_rows": 4200,
+    "n_evs": 14,
+    "mae": 10.2629,
+    "rmse": 13.2412,
+    "r2": 0.8983
   },
   "conformal": {
     "label": "simulated",
     "calibration_evs": [
-      "MG Comet EV",
+      "Mahindra BE 6",
       "Tata Curvv EV",
       "Tata Harrier EV AWD"
     ],
     "n_calibration_rows": 900,
-    "target_col_used": "mc_sample_ratio",
+    "target_col_used": "mc_sample_wh_per_km",
     "alpha_symmetric": 0.2,
     "alpha_one_sided": 0.1,
-    "q_symmetric_widen": 0.00785,
-    "q_one_sided_lower": 0.0045,
-    "q_one_sided_upper": 0.01677,
-    "pre_conformal_coverage_cal": 0.7711,
+    "q_symmetric_widen": 6.06516,
+    "q_one_sided_lower": 8.36199,
+    "q_one_sided_upper": 3.81735,
+    "pre_conformal_coverage_cal": 0.6833,
     "note": "Symmetric threshold widens [p10, p90] to achieve finite-sample 80% coverage (alpha=0.2). One-sided upper threshold widens p90 Wh/km (90% conservative range bound, alpha=0.1)."
   },
   "band_coverage_simulated": {
     "label": "simulated",
     "held_out_evs": [
-      "Mahindra BE 6",
       "Tata Nexon EV 40.5 kWh",
+      "Tata Nexon EV 45 kWh",
       "VinFast VF7 AWD"
     ],
     "n_rows": 900,
     "target_evaluated": "mc_sample_wh_per_km",
-    "median_mae_wh_per_km": 2.824,
-    "median_rmse_wh_per_km": 3.6001,
-    "median_r2": 0.9915,
-    "pre_conformal_coverage": 0.7889,
-    "pre_conformal_mean_width_wh_per_km": 42.353,
-    "pre_conformal_winkler_20": 62.419,
-    "const_ratio_winkler_20": 63.02,
-    "winkler_skill_vs_const_ratio_pct": 0.95,
-    "width_r2_vs_true_mc": 0.488,
-    "post_conformal_coverage": 0.8089,
-    "post_conformal_mean_width_wh_per_km": 44.868,
-    "post_conformal_one_sided_conservative_coverage": 0.92
+    "median_mae_wh_per_km": 8.3338,
+    "median_rmse_wh_per_km": 10.9159,
+    "median_r2": 0.9192,
+    "pre_conformal_coverage": 0.7089,
+    "pre_conformal_mean_width_wh_per_km": 40.704,
+    "pre_conformal_winkler_20": 70.882,
+    "const_ratio_winkler_20": 57.289,
+    "winkler_skill_vs_const_ratio_pct": -23.73,
+    "width_r2_vs_true_mc": 0.3456,
+    "post_conformal_coverage": 0.83,
+    "post_conformal_mean_width_wh_per_km": 52.835,
+    "post_conformal_one_sided_conservative_coverage": 0.9122
   },
-  "selected_method": "monte_carlo_band",
-  "selected_ml_emulator_target": "ratio",
-  "selection_rationale": "Monte Carlo band wins on simplicity and accuracy on road tests (MAE=11.16 Wh/km, coverage=81.2% vs ml_energy MAE=12.084 Wh/km / cov=81.2%, ml_ratio MAE=11.32 Wh/km / cov=81.2%). The ML layer acts purely as a fast runtime emulator of Monte Carlo; direct Monte Carlo sets the gold-standard band.",
+  "selected_method": "ml_energy",
+  "selected_ml_emulator_target": "energy",
+  "selection_rationale": "ml_energy selected (road-test MAE=10.40 Wh/km, coverage=88.2% vs Monte Carlo MAE=10.63 Wh/km, coverage=82.3%).",
   "runtime_speed_benchmark": {
-    "n_evs": 16,
+    "n_evs": 17,
     "n_mc_draws_per_ev": 1000,
-    "ml_batch_ms": 13.58,
-    "direct_monte_carlo_ms": 1057.42,
-    "speedup_factor": 77.9
+    "ml_batch_ms": 12.92,
+    "direct_monte_carlo_ms": 1137.98,
+    "speedup_factor": 88.1
   },
   "simulated_comparison": {
     "label": "simulated",
@@ -158,79 +158,79 @@
       "p50_metrics_simulated": {
         "label": "simulated",
         "scope": "GroupKFold OOF on development EVs",
-        "n_rows": 3900,
-        "n_evs": 13,
-        "mae": 10.0006,
-        "rmse": 12.8131,
-        "r2": 0.9043
+        "n_rows": 4200,
+        "n_evs": 14,
+        "mae": 10.2629,
+        "rmse": 13.2412,
+        "r2": 0.8983
       },
       "quantile_models": {
         "p10": {
           "alpha": 0.1,
           "target": "p10_wh_per_km",
-          "cv_mae_wh_per_km": 9.2046,
+          "cv_mae_wh_per_km": 9.5462,
           "cv_mae_folds": [
-            8.4651,
-            9.3433,
-            8.6413,
-            10.3687
+            10.2955,
+            8.6079,
+            8.7865,
+            10.495
           ],
-          "pinball_loss_target": 4.942732,
-          "pinball_loss": 4.94273
+          "pinball_loss_target": 5.547837,
+          "pinball_loss": 5.54784
         },
         "p50": {
           "alpha": 0.5,
           "target": "p50_wh_per_km",
-          "cv_mae_wh_per_km": 10.0907,
+          "cv_mae_wh_per_km": 10.2729,
           "cv_mae_folds": [
-            8.92,
-            10.2505,
-            9.1478,
-            12.0445
+            11.4319,
+            8.9743,
+            9.3675,
+            11.318
           ],
-          "pinball_loss_target": 5.000316,
-          "pinball_loss": 5.00032
+          "pinball_loss_target": 5.13147,
+          "pinball_loss": 5.13147
         },
         "p90": {
           "alpha": 0.9,
           "target": "p90_wh_per_km",
-          "cv_mae_wh_per_km": 11.113,
+          "cv_mae_wh_per_km": 11.4895,
           "cv_mae_folds": [
-            9.7235,
-            11.3205,
-            10.1325,
-            13.2758
+            13.0598,
+            9.9405,
+            10.4036,
+            12.5541
           ],
-          "pinball_loss_target": 5.066327,
-          "pinball_loss": 5.06633
+          "pinball_loss_target": 4.742556,
+          "pinball_loss": 4.74256
         }
       },
       "band_coverage_simulated": {
         "label": "simulated",
         "held_out_evs": [
-          "Mahindra BE 6",
           "Tata Nexon EV 40.5 kWh",
+          "Tata Nexon EV 45 kWh",
           "VinFast VF7 AWD"
         ],
         "n_rows": 900,
         "target_evaluated": "mc_sample_wh_per_km",
-        "median_mae_wh_per_km": 10.1342,
-        "median_rmse_wh_per_km": 12.9816,
-        "median_r2": 0.8894,
-        "pre_conformal_coverage": 0.6911,
-        "pre_conformal_mean_width_wh_per_km": 44.127,
-        "pre_conformal_winkler_20": 79.679,
-        "const_ratio_winkler_20": 63.02,
-        "winkler_skill_vs_const_ratio_pct": -26.44,
-        "width_r2_vs_true_mc": 0.2669,
-        "post_conformal_coverage": 0.8133,
-        "post_conformal_mean_width_wh_per_km": 56.231,
-        "post_conformal_one_sided_conservative_coverage": 0.9211
+        "median_mae_wh_per_km": 8.3338,
+        "median_rmse_wh_per_km": 10.9159,
+        "median_r2": 0.9192,
+        "pre_conformal_coverage": 0.7089,
+        "pre_conformal_mean_width_wh_per_km": 40.704,
+        "pre_conformal_winkler_20": 70.882,
+        "const_ratio_winkler_20": 57.289,
+        "winkler_skill_vs_const_ratio_pct": -23.73,
+        "width_r2_vs_true_mc": 0.3456,
+        "post_conformal_coverage": 0.83,
+        "post_conformal_mean_width_wh_per_km": 52.835,
+        "post_conformal_one_sided_conservative_coverage": 0.9122
       },
       "conformal": {
         "label": "simulated",
         "calibration_evs": [
-          "MG Comet EV",
+          "Mahindra BE 6",
           "Tata Curvv EV",
           "Tata Harrier EV AWD"
         ],
@@ -238,10 +238,10 @@
         "target_col_used": "mc_sample_wh_per_km",
         "alpha_symmetric": 0.2,
         "alpha_one_sided": 0.1,
-        "q_symmetric_widen": 6.05173,
-        "q_one_sided_lower": 7.97197,
-        "q_one_sided_upper": 1.51383,
-        "pre_conformal_coverage_cal": 0.6711,
+        "q_symmetric_widen": 6.06516,
+        "q_one_sided_lower": 8.36199,
+        "q_one_sided_upper": 3.81735,
+        "pre_conformal_coverage_cal": 0.6833,
         "note": "Symmetric threshold widens [p10, p90] to achieve finite-sample 80% coverage (alpha=0.2). One-sided upper threshold widens p90 Wh/km (90% conservative range bound, alpha=0.1)."
       }
     },
@@ -249,74 +249,74 @@
       "p50_metrics_simulated": {
         "label": "simulated",
         "scope": "GroupKFold OOF on development EVs",
-        "n_rows": 3900,
-        "n_evs": 13,
-        "mae": 9.751,
-        "rmse": 12.4264,
-        "r2": 0.91
+        "n_rows": 4200,
+        "n_evs": 14,
+        "mae": 10.1749,
+        "rmse": 13.0717,
+        "r2": 0.9008
       },
       "quantile_models": {
         "p10": {
           "alpha": 0.1,
           "target": "p10_wh_per_km",
-          "cv_mae_wh_per_km": 9.0697,
+          "cv_mae_wh_per_km": 9.3966,
           "cv_mae_folds": [
-            8.1912,
-            9.2672,
-            8.3727,
-            10.4478
+            10.3079,
+            8.3349,
+            8.6929,
+            10.2509
           ],
-          "pinball_loss_target": 4.894605,
-          "pinball_loss": 4.89461
+          "pinball_loss_target": 5.44603,
+          "pinball_loss": 5.44603
         },
         "p50": {
           "alpha": 0.5,
           "target": "p50_wh_per_km",
-          "cv_mae_wh_per_km": 9.8471,
+          "cv_mae_wh_per_km": 10.1696,
           "cv_mae_folds": [
-            8.5975,
-            10.1916,
-            9.0394,
-            11.5598
+            11.445,
+            8.9686,
+            9.0793,
+            11.1853
           ],
-          "pinball_loss_target": 4.875477,
-          "pinball_loss": 4.87548
+          "pinball_loss_target": 5.087435,
+          "pinball_loss": 5.08744
         },
         "p90": {
           "alpha": 0.9,
           "target": "p90_wh_per_km",
-          "cv_mae_wh_per_km": 10.8272,
+          "cv_mae_wh_per_km": 11.3088,
           "cv_mae_folds": [
-            9.4997,
-            11.0249,
-            9.9658,
-            12.8182
+            12.9897,
+            9.8344,
+            10.1865,
+            12.2248
           ],
-          "pinball_loss_target": 4.86058,
-          "pinball_loss": 4.86058
+          "pinball_loss_target": 4.753376,
+          "pinball_loss": 4.75338
         }
       },
       "band_coverage_simulated": {
         "label": "simulated",
         "held_out_evs": [
-          "Mahindra BE 6",
           "Tata Nexon EV 40.5 kWh",
+          "Tata Nexon EV 45 kWh",
           "VinFast VF7 AWD"
         ],
         "n_rows": 900,
         "target_evaluated": "mc_sample_wh_per_km",
-        "median_mae_wh_per_km": 10.1603,
-        "median_rmse_wh_per_km": 12.9934,
-        "median_r2": 0.8892,
-        "pre_conformal_coverage": 0.6889,
-        "pre_conformal_mean_width_wh_per_km": 43.671,
-        "pre_conformal_winkler_20": 79.823,
-        "const_ratio_winkler_20": 63.02,
-        "winkler_skill_vs_const_ratio_pct": -26.66,
-        "width_r2_vs_true_mc": 0.2763,
-        "post_conformal_coverage": 0.7978,
-        "post_conformal_mean_width_wh_per_km": 55.029,
-        "post_conformal_one_sided_conservative_coverage": 0.9167
+        "median_mae_wh_per_km": 8.2786,
+        "median_rmse_wh_per_km": 10.8325,
+        "median_r2": 0.9205,
+        "pre_conformal_coverage": 0.7,
+        "pre_conformal_mean_width_wh_per_km": 40.843,
+        "pre_conformal_winkler_20": 70.544,
+        "const_ratio_winkler_20": 57.289,
+        "winkler_skill_vs_const_ratio_pct": -23.14,
+        "width_r2_vs_true_mc": 0.3529,
+        "post_conformal_coverage": 0.8322,
+        "post_conformal_mean_width_wh_per_km": 53.5,
+        "post_conformal_one_sided_conservative_coverage": 0.9056
       },
       "monotonic_constraints": [
         "drag_coefficient",
@@ -330,79 +330,79 @@
       "p50_metrics_simulated": {
         "label": "simulated",
         "scope": "GroupKFold OOF on development EVs",
-        "n_rows": 3900,
-        "n_evs": 13,
-        "mae": 2.694,
-        "rmse": 3.4343,
-        "r2": 0.9931
+        "n_rows": 4200,
+        "n_evs": 14,
+        "mae": 2.7185,
+        "rmse": 3.476,
+        "r2": 0.993
       },
       "quantile_models": {
         "p10": {
           "alpha": 0.1,
           "target": "p10_ratio",
-          "cv_mae_wh_per_km": 3.4424,
+          "cv_mae_wh_per_km": 3.4517,
           "cv_mae_folds": [
-            3.3278,
-            3.2093,
-            3.6415,
-            3.5909
+            3.248,
+            3.4435,
+            3.4008,
+            3.7146
           ],
-          "pinball_loss_target": 0.011433,
-          "pinball_loss": 1.68637
+          "pinball_loss_target": 0.01167,
+          "pinball_loss": 1.72684
         },
         "p50": {
           "alpha": 0.5,
           "target": "p50_ratio",
-          "cv_mae_wh_per_km": 2.7046,
+          "cv_mae_wh_per_km": 2.7394,
           "cv_mae_folds": [
-            2.5668,
-            2.4926,
-            2.9398,
-            2.819
+            2.5377,
+            2.6479,
+            2.7423,
+            3.0299
           ],
-          "pinball_loss_target": 0.009101,
-          "pinball_loss": 1.34698
+          "pinball_loss_target": 0.009121,
+          "pinball_loss": 1.35924
         },
         "p90": {
           "alpha": 0.9,
           "target": "p90_ratio",
-          "cv_mae_wh_per_km": 3.7884,
+          "cv_mae_wh_per_km": 3.8068,
           "cv_mae_folds": [
-            3.6456,
-            3.6232,
-            3.9168,
-            3.9679
+            3.7009,
+            3.6528,
+            3.7566,
+            4.117
           ],
-          "pinball_loss_target": 0.012885,
-          "pinball_loss": 1.88126
+          "pinball_loss_target": 0.012911,
+          "pinball_loss": 1.89361
         }
       },
       "band_coverage_simulated": {
         "label": "simulated",
         "held_out_evs": [
-          "Mahindra BE 6",
           "Tata Nexon EV 40.5 kWh",
+          "Tata Nexon EV 45 kWh",
           "VinFast VF7 AWD"
         ],
         "n_rows": 900,
         "target_evaluated": "mc_sample_wh_per_km",
-        "median_mae_wh_per_km": 2.824,
-        "median_rmse_wh_per_km": 3.6001,
-        "median_r2": 0.9915,
-        "pre_conformal_coverage": 0.7889,
-        "pre_conformal_mean_width_wh_per_km": 42.353,
-        "pre_conformal_winkler_20": 62.419,
-        "const_ratio_winkler_20": 63.02,
-        "winkler_skill_vs_const_ratio_pct": 0.95,
-        "width_r2_vs_true_mc": 0.488,
-        "post_conformal_coverage": 0.8089,
-        "post_conformal_mean_width_wh_per_km": 44.868,
-        "post_conformal_one_sided_conservative_coverage": 0.92
+        "median_mae_wh_per_km": 2.6179,
+        "median_rmse_wh_per_km": 3.3193,
+        "median_r2": 0.9925,
+        "pre_conformal_coverage": 0.7933,
+        "pre_conformal_mean_width_wh_per_km": 40.135,
+        "pre_conformal_winkler_20": 56.382,
+        "const_ratio_winkler_20": 57.289,
+        "winkler_skill_vs_const_ratio_pct": 1.58,
+        "width_r2_vs_true_mc": 0.5441,
+        "post_conformal_coverage": 0.8278,
+        "post_conformal_mean_width_wh_per_km": 42.732,
+        "post_conformal_one_sided_conservative_coverage": 0.9189
       },
       "conformal": {
         "label": "simulated",
         "calibration_evs": [
-          "MG Comet EV",
+          "Mahindra BE 6",
           "Tata Curvv EV",
           "Tata Harrier EV AWD"
         ],
@@ -410,98 +410,98 @@
         "target_col_used": "mc_sample_ratio",
         "alpha_symmetric": 0.2,
         "alpha_one_sided": 0.1,
-        "q_symmetric_widen": 0.00785,
-        "q_one_sided_lower": 0.0045,
-        "q_one_sided_upper": 0.01677,
-        "pre_conformal_coverage_cal": 0.7711,
+        "q_symmetric_widen": 0.00863,
+        "q_one_sided_lower": 0.00461,
+        "q_one_sided_upper": 0.01263,
+        "pre_conformal_coverage_cal": 0.7733,
         "note": "Symmetric threshold widens [p10, p90] to achieve finite-sample 80% coverage (alpha=0.2). One-sided upper threshold widens p90 Wh/km (90% conservative range bound, alpha=0.1)."
       }
     }
   },
   "road_test_comparison": {
     "label": "road test",
-    "n_cases": 16,
+    "n_cases": 17,
     "physics_only": {
       "label": "road test",
-      "n": 16,
-      "mae_wh_per_km": 11.562,
-      "mape_pct": 9.083,
-      "rmse_wh_per_km": 13.925,
-      "spearman_rho": 0.7412,
-      "spearman_p_value": 0.001018
+      "n": 17,
+      "mae_wh_per_km": 10.955,
+      "mape_pct": 8.607,
+      "rmse_wh_per_km": 13.512,
+      "spearman_rho": 0.7279,
+      "spearman_p_value": 0.000924
     },
     "monte_carlo_band": {
       "label": "road test",
-      "n": 16,
-      "mae_wh_per_km": 11.157,
-      "mape_pct": 8.895,
-      "rmse_wh_per_km": 13.995,
-      "spearman_rho": 0.7529,
-      "spearman_p_value": 0.000761,
-      "n_inside_band": 13,
-      "coverage": 0.8125,
-      "wilson_ci_95_lower": 0.5699,
-      "wilson_ci_95_upper": 0.9341,
-      "mean_band_width_wh_per_km": 41.079
+      "n": 17,
+      "mae_wh_per_km": 10.626,
+      "mape_pct": 8.472,
+      "rmse_wh_per_km": 13.587,
+      "spearman_rho": 0.7426,
+      "spearman_p_value": 0.000638,
+      "n_inside_band": 14,
+      "coverage": 0.8235,
+      "wilson_ci_95_lower": 0.5897,
+      "wilson_ci_95_upper": 0.9381,
+      "mean_band_width_wh_per_km": 40.891
     },
     "ml_energy": {
       "label": "road test",
-      "n": 16,
-      "mae_wh_per_km": 12.084,
-      "mape_pct": 10.091,
-      "rmse_wh_per_km": 16.125,
-      "spearman_rho": 0.7423,
-      "spearman_p_value": 0.000992,
-      "n_inside_band": 13,
-      "coverage": 0.8125,
-      "wilson_ci_95_lower": 0.5699,
-      "wilson_ci_95_upper": 0.9341,
-      "mean_band_width_wh_per_km": 35.77
+      "n": 17,
+      "mae_wh_per_km": 10.396,
+      "mape_pct": 8.409,
+      "rmse_wh_per_km": 13.434,
+      "spearman_rho": 0.7414,
+      "spearman_p_value": 0.000659,
+      "n_inside_band": 15,
+      "coverage": 0.8824,
+      "wilson_ci_95_lower": 0.6566,
+      "wilson_ci_95_upper": 0.9671,
+      "mean_band_width_wh_per_km": 38.268
     },
     "ml_ratio": {
       "label": "road test",
-      "n": 16,
-      "mae_wh_per_km": 11.32,
-      "mape_pct": 9.027,
-      "rmse_wh_per_km": 14.308,
-      "spearman_rho": 0.7412,
-      "spearman_p_value": 0.001018,
-      "n_inside_band": 13,
-      "coverage": 0.8125,
-      "wilson_ci_95_lower": 0.5699,
-      "wilson_ci_95_upper": 0.9341,
-      "mean_band_width_wh_per_km": 35.875
+      "n": 17,
+      "mae_wh_per_km": 10.804,
+      "mape_pct": 8.599,
+      "rmse_wh_per_km": 13.73,
+      "spearman_rho": 0.723,
+      "spearman_p_value": 0.001039,
+      "n_inside_band": 14,
+      "coverage": 0.8235,
+      "wilson_ci_95_lower": 0.5897,
+      "wilson_ci_95_upper": 0.9381,
+      "mean_band_width_wh_per_km": 37.439
     },
     "ml_conformal": {
       "label": "road test",
-      "n": 16,
-      "mae_wh_per_km": 11.32,
-      "mape_pct": 9.027,
-      "rmse_wh_per_km": 14.308,
-      "spearman_rho": 0.7412,
-      "spearman_p_value": 0.001018,
-      "n_inside_band": 13,
-      "coverage": 0.8125,
-      "wilson_ci_95_lower": 0.5699,
-      "wilson_ci_95_upper": 0.9341,
-      "mean_band_width_wh_per_km": 38.066,
+      "n": 17,
+      "mae_wh_per_km": 10.396,
+      "mape_pct": 8.409,
+      "rmse_wh_per_km": 13.434,
+      "spearman_rho": 0.7414,
+      "spearman_p_value": 0.000659,
+      "n_inside_band": 15,
+      "coverage": 0.8824,
+      "wilson_ci_95_lower": 0.6566,
+      "wilson_ci_95_upper": 0.9671,
+      "mean_band_width_wh_per_km": 50.398,
       "one_sided_conservative_coverage": 1.0,
-      "base_target": "ratio"
+      "base_target": "energy"
     },
     "ml_energy_monotonic": {
       "label": "road test",
-      "n": 16,
-      "mae_wh_per_km": 11.846,
-      "mape_pct": 9.826,
-      "rmse_wh_per_km": 15.639,
-      "spearman_rho": 0.7483,
-      "spearman_p_value": 0.000854,
-      "n_inside_band": 13,
-      "coverage": 0.8125,
-      "wilson_ci_95_lower": 0.5699,
-      "wilson_ci_95_upper": 0.9341,
-      "mean_band_width_wh_per_km": 38.076
+      "n": 17,
+      "mae_wh_per_km": 10.708,
+      "mape_pct": 8.639,
+      "rmse_wh_per_km": 13.894,
+      "spearman_rho": 0.7509,
+      "spearman_p_value": 0.000513,
+      "n_inside_band": 14,
+      "coverage": 0.8235,
+      "wilson_ci_95_lower": 0.5897,
+      "wilson_ci_95_upper": 0.9381,
+      "mean_band_width_wh_per_km": 36.545
     }
   },
-  "note": "Simulated metrics are labelled 'simulated' (GroupKFold + held-out EVs). Road-test metrics are labelled 'road test' (16 Autocar India cases). Speed vs accuracy verdict: vectorised ML (ratio) evaluates 16 EVs in 13.58 ms vs 1057.4 ms for 1000-draw Monte Carlo (77.9x faster). Monte Carlo band wins on simplicity and accuracy on road tests (MAE=11.16 Wh/km, coverage=81.2% vs ml_energy MAE=12.084 Wh/km / cov=81.2%, ml_ratio MAE=11.32 Wh/km / cov=81.2%). The ML layer acts purely as a fast runtime emulator of Monte Carlo; direct Monte Carlo sets the gold-standard band."
+  "note": "Simulated metrics are labelled 'simulated' (GroupKFold + held-out EVs). Road-test metrics are labelled 'road test' (16 Autocar India cases). Speed vs accuracy verdict: vectorised ML (energy) evaluates 17 EVs in 12.92 ms vs 1138.0 ms for 1000-draw Monte Carlo (88.1x faster). ml_energy selected (road-test MAE=10.40 Wh/km, coverage=88.2% vs Monte Carlo MAE=10.63 Wh/km, coverage=82.3%)."
 }
