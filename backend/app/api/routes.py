@@ -132,7 +132,7 @@ async def route_elevation(
     start_lon: float,
     end_lat: float,
     end_lon: float,
-    season: str = "summer",
+    season: str | None = None,
     db: Session = Depends(get_db),
 ):
     """
@@ -344,7 +344,7 @@ def _predict_sync(
     """Blocking DB + physics + ML evaluation for POST /api/predict (runs in threadpool)."""
     from app.services.recommend_service import (
         _evaluate_ev,
-        _predict_all_evs_vectorised,
+        _predict_round_trip_evs_vectorised,
         _segments_from_route,
         build_request_data_quality,
         get_scan_provenance_snapshot,
@@ -362,6 +362,21 @@ def _predict_sync(
     if not evs:
         raise HTTPException(404, "No EV models found for the given IDs")
 
+    requested_count = len(evs)
+    evs = [ev for ev in evs if ev.seats >= req.num_passengers]
+    seats_excluded = requested_count - len(evs)
+    if seats_excluded > 0:
+        if evs:
+            api_warnings.append(
+                f"{seats_excluded} EV(s) excluded because they have fewer than "
+                f"{req.num_passengers} seats (including the driver)."
+            )
+        else:
+            api_warnings.append(
+                f"No selected EVs have enough seats for {req.num_passengers} people "
+                "(including the driver). Try lowering the passenger count."
+            )
+
     class _FakeReq:
         driving_style = req.driving_style
         num_passengers = req.num_passengers
@@ -372,7 +387,7 @@ def _predict_sync(
         wind_direction_deg = req.wind_direction_deg
 
     fake_req = _FakeReq()
-    ml_p10s, ml_p50s, ml_p90s, ml_available, ml_vec_warns = _predict_all_evs_vectorised(
+    ml_p10s, ml_p50s, ml_p90s, ml_available, ml_vec_warns = _predict_round_trip_evs_vectorised(
         evs, route_info, fake_req, segments=segments
     )
     if not ml_available:
@@ -465,6 +480,13 @@ async def predict(
             db=db,
         )
     elif req.daily_distance_km:
+        from app.services.weather_service import (
+            DEFAULT_TEMPERATURE_C,
+            SEASON_TEMPS,
+            current_india_season,
+        )
+        season_name = current_india_season()
+        season_temp = SEASON_TEMPS.get(season_name, DEFAULT_TEMPERATURE_C)
         route_info = {
             "distance_km": req.daily_distance_km,
             "duration_s": req.daily_distance_km / 60.0 * 3600,
@@ -472,10 +494,13 @@ async def predict(
             "elevation_gain_m": 0.0,
             "elevation_loss_m": 0.0,
             "start_elevation_m": 0.0,
-            "temperature_c": 28.0,
+            "temperature_c": season_temp,
             "gradient_segments": [(0.0, req.daily_distance_km * 50.0)],
             "profile": [],
-            "fallback_warnings": ["No route provided — using flat-road approximation at 60 km/h, 28 °C"],
+            "fallback_warnings": [
+                f"No route provided — using flat-road approximation at 60 km/h, "
+                f"{season_temp:.0f} °C ('{season_name}' seasonal average)"
+            ],
             "route_fallback": True,
             "elevation_fallback": True,
             "weather_fallback": True,

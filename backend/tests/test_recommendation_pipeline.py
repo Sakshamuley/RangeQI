@@ -981,3 +981,229 @@ class TestPhase6Ranking:
         assert by_name["Tata Nexon EV 45 kWh"]["verdict_detail"] == "needs_one_charge_stop"
         assert by_name["Tata Harrier EV AWD"]["verdict"] == "Suitable"
         assert by_name["Tata Harrier EV AWD"]["verdict_detail"] is None
+
+    def test_recommend_excludes_cars_with_fewer_seats_than_num_passengers(self, client, db):
+        """num_passengers (including driver) must exclude cars with fewer seats."""
+        n_fit = db.query(EVModel).filter(EVModel.seats >= 5).count()
+        assert n_fit == 2  # Nexon (5) and Harrier (5); Comet has 4 seats
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=_ml_stub(n_fit)):
+            resp = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "num_passengers": 5,
+            })
+        assert resp.status_code == 200
+        data = resp.json()
+        names = [r["model_name"] for r in data["recommendations"]]
+        assert "MG Comet EV" not in names
+        assert set(names) == {"Tata Nexon EV 45 kWh", "Tata Harrier EV AWD"}
+        assert any("seats" in w.lower() and "driver" in w.lower() for w in data["fallback_warnings"])
+
+    def test_recommend_shows_clear_message_when_no_car_has_enough_seats(self, client, db):
+        """When num_passengers exceeds every EV's seat count, return empty list + clear seat message."""
+        with patch("app.api.routes.get_full_route",
+                   new=AsyncMock(return_value=MOCK_ROUTE_INFO)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised",
+                   return_value=_ml_stub(0)):
+            resp = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "num_passengers": 7,
+            })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["recommendations"] == []
+        assert data["feasible_count"] == 0
+        assert any("7" in w and "seat" in w.lower() and "driver" in w.lower() for w in data["fallback_warnings"])
+
+    def test_predict_excludes_car_with_fewer_seats_and_warns(self, client, db):
+        """POST /api/predict excludes requested EVs with fewer seats than num_passengers and warns."""
+        comet = db.query(EVModel).filter(EVModel.model_name == "MG Comet EV").first()
+        with patch("app.services.recommend_service._get_predictor") as mp:
+            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+            resp = client.post("/api/predict", json={
+                "ev_model_ids": [comet.id],
+                "daily_distance_km": 100.0,
+                "num_passengers": 5,
+            })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["predictions"] == []
+        assert any("seat" in w.lower() and "driver" in w.lower() for w in data["api_warnings"])
+
+    def test_round_trip_helper_swaps_elevation_reverses_slopes_and_flips_headwind(self):
+        """Return leg swaps gain/loss, reverses & negates slopes, and recalculates headwind."""
+        from app.services.recommend_service import _build_return_route_and_segments
+
+        segs = [
+            SegmentData(gradient=0.04, length_m=5000.0, speed_kmh=40.0),
+            SegmentData(gradient=0.02, length_m=10000.0, speed_kmh=80.0),
+        ]
+        route_info = {
+            **MOCK_ROUTE_INFO,
+            "elevation_gain_m": 400.0,
+            "elevation_loss_m": 50.0,
+            "start_elevation_m": 100.0,
+            "end_elevation_m": 450.0,
+            "route_bearing_deg": 90.0,      # heading East
+            "wind_speed_mps": 6.0,
+            "wind_direction_deg": 90.0,     # blowing FROM East -> +6 m/s headwind outward
+            "headwind_mps": 6.0,
+            "segment_speeds_kmh": [40.0, 80.0],
+        }
+
+        class _Req:
+            wind_speed_mps = None
+            wind_direction_deg = None
+
+        ret_route, ret_segs = _build_return_route_and_segments(route_info, segs, _Req())
+
+        assert ret_route["elevation_gain_m"] == 50.0
+        assert ret_route["elevation_loss_m"] == 400.0
+        assert ret_route["start_elevation_m"] == 450.0
+        assert ret_route["end_elevation_m"] == 100.0
+        assert ret_route["route_bearing_deg"] == pytest.approx(270.0)
+        assert ret_route["headwind_mps"] == pytest.approx(-6.0, abs=0.01)
+        assert [(s.gradient, s.length_m, s.speed_kmh) for s in ret_segs] == [
+            (-0.02, 10000.0, 80.0),
+            (-0.04, 5000.0, 40.0),
+        ]
+
+    def test_round_trip_energy_cost_and_range_match_separate_legs(self, db):
+        """Round trip must NOT just double outward leg; energy/cost/carbon match outward + return."""
+        ev_row = db.query(EVModel).filter(EVModel.model_name == "Tata Nexon EV 45 kWh").first()
+        segs = [SegmentData(gradient=0.05, length_m=5000.0, speed_kmh=60.0)] * 10  # 50 km uphill
+        route_info = {
+            **MOCK_ROUTE_INFO,
+            "distance_km": 50.0,
+            "avg_speed_kmh": 60.0,
+            "elevation_gain_m": 2500.0,
+            "elevation_loss_m": 0.0,
+            "start_elevation_m": 100.0,
+            "end_elevation_m": 2600.0,
+            "route_bearing_deg": 0.0,
+            "wind_speed_mps": 8.0,
+            "wind_direction_deg": 0.0,
+            "headwind_mps": 8.0,
+        }
+
+        class _OneWay:
+            driving_style = "normal"
+            num_passengers = 2
+            ac_on = True
+            round_trip = False
+            luggage_kg = 0.0
+            wind_speed_mps = None
+            wind_direction_deg = None
+
+        class _RoundTrip(_OneWay):
+            round_trip = True
+
+        from app.services.recommend_service import _build_return_route_and_segments
+
+        ret_route, ret_segs = _build_return_route_and_segments(route_info, segs, _OneWay())
+
+        with patch("app.services.recommend_service._get_predictor") as mock_pred:
+            # Make ML depend on headwind & gain so outward != return in predicted range too
+            def _leg_pred(**kw):
+                base = 140.0 + kw.get("elevation_gain_per_km", 0.0) * 1.2 + kw.get("headwind_mps", 0.0) * 2.0
+                base = max(base, 50.0)
+                return MagicMock(p10_wh_per_km=base - 15.0, p50_wh_per_km=base, p90_wh_per_km=base + 15.0, warnings=[])
+
+            mock_pred.return_value = MagicMock(predict=lambda **kw: _leg_pred(**kw))
+            r_out = _evaluate_ev(ev_row, segs, route_info, _OneWay(), required_km=55.0, trip_distance_km=50.0, warnings_out=[])
+            r_ret = _evaluate_ev(ev_row, ret_segs, ret_route, _OneWay(), required_km=55.0, trip_distance_km=50.0, warnings_out=[])
+            r_rt = _evaluate_ev(ev_row, segs, route_info, _RoundTrip(), required_km=110.0, trip_distance_km=100.0, warnings_out=[])
+
+        # Must differ dramatically from simply doubling the uphill headwind outward leg
+        assert r_rt.trip_energy_kwh < 0.85 * (2.0 * r_out.trip_energy_kwh)
+        assert r_rt.trip_energy_kwh == pytest.approx(r_out.trip_energy_kwh + r_ret.trip_energy_kwh, abs=0.05)
+        assert r_rt.trip_cost_inr == pytest.approx(r_rt.trip_energy_kwh * ELECTRICITY_PRICE_INR_PER_KWH, abs=0.05)
+        assert r_rt.carbon.trip_energy_kwh == pytest.approx(r_rt.trip_energy_kwh, abs=0.01)
+        assert r_rt.energy_wh_per_km == pytest.approx(0.5 * (r_out.energy_wh_per_km + r_ret.energy_wh_per_km), abs=0.2)
+        # Round-trip range must reflect averaged outward + return Wh/km, not outward alone
+        assert r_rt.predicted_range.p50 > r_out.predicted_range.p50
+
+    def test_recommend_round_trip_calls_ml_for_both_legs_with_reversed_conditions(self, client, db):
+        """POST /api/recommend with round_trip=True must predict outward and return legs separately."""
+        n_evs = db.query(EVModel).count()
+        seen_calls: list[dict] = []
+
+        def _capture_vec(evs, route_info, req, segments=None):
+            seen_calls.append({
+                "gain": route_info["elevation_gain_m"],
+                "loss": route_info["elevation_loss_m"],
+                "headwind": route_info.get("headwind_mps"),
+                "first_grad": segments[0].gradient if segments else None,
+            })
+            if len(seen_calls) == 1:
+                return ([150.0] * len(evs), [180.0] * len(evs), [210.0] * len(evs), True, [])
+            return ([90.0] * len(evs), [110.0] * len(evs), [130.0] * len(evs), True, [])
+
+        asym_route = {
+            **MOCK_ROUTE_INFO,
+            "distance_km": 100.0,
+            "elevation_gain_m": 600.0,
+            "elevation_loss_m": 100.0,
+            "start_elevation_m": 50.0,
+            "end_elevation_m": 550.0,
+            "route_bearing_deg": 90.0,
+            "wind_speed_mps": 5.0,
+            "wind_direction_deg": 90.0,
+            "headwind_mps": 5.0,
+            "gradient_segments": [(0.02, 50000.0), (0.01, 50000.0)],
+        }
+        with patch("app.api.routes.get_full_route", new=AsyncMock(return_value=asym_route)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised", side_effect=_capture_vec):
+            resp = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+                "round_trip": True,
+            })
+
+        assert resp.status_code == 200
+        assert len(seen_calls) == 2
+        assert seen_calls[0]["gain"] == 600.0 and seen_calls[0]["loss"] == 100.0
+        assert seen_calls[1]["gain"] == 100.0 and seen_calls[1]["loss"] == 600.0
+        assert seen_calls[0]["headwind"] == pytest.approx(5.0, abs=0.01)
+        assert seen_calls[1]["headwind"] == pytest.approx(-5.0, abs=0.01)
+        assert seen_calls[1]["first_grad"] == pytest.approx(-0.01)
+        assert len(resp.json()["recommendations"]) == n_evs
+        # Averaged p50 Wh/km = (180 + 110) / 2 = 145 Wh/km; Nexon usable = 42.75 kWh -> ~294.8 km
+        nexon = next(r for r in resp.json()["recommendations"] if r["model_name"] == "Tata Nexon EV 45 kWh")
+        assert nexon["predicted_range"]["p50"] == pytest.approx(42.75 * 1000.0 / 145.0, abs=0.5)
+
+    @pytest.mark.parametrize("fallback_field", ["route_fallback", "elevation_fallback"])
+    def test_recommend_returns_estimate_only_never_suitable_on_fallback(self, client, db, fallback_field):
+        """When route or elevation falls back, API returns 'Estimate only' and never plain 'Suitable'."""
+        n_evs = db.query(EVModel).count()
+        short_fallback_route = {
+            **MOCK_ROUTE_INFO,
+            "distance_km": 40.0,  # short enough that all EVs would otherwise be Suitable
+            fallback_field: True,
+            "fallback_warnings": [f"{fallback_field} active"],
+        }
+        with patch("app.api.routes.get_full_route", new=AsyncMock(return_value=short_fallback_route)), \
+             patch("app.services.recommend_service._predict_all_evs_vectorised", return_value=_ml_stub(n_evs)):
+            resp = client.post("/api/recommend", json={
+                "route": {"start_lat": 18.5204, "start_lon": 73.8567, "end_lat": 19.0760, "end_lon": 72.8777},
+            })
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["feasible_count"] == 0
+        assert all(r["verdict"] == "Estimate only" for r in data["recommendations"])
+        assert all(r["verdict"] != "Suitable" for r in data["recommendations"])
+        assert any("estimate only" in w.lower() for w in data["fallback_warnings"])
+
+    def test_predict_returns_estimate_only_on_route_or_elevation_fallback(self, client, db):
+        """POST /api/predict returns 'Estimate only' (never 'Suitable') when route/elevation is fallback."""
+        harrier = db.query(EVModel).filter(EVModel.model_name == "Tata Harrier EV AWD").first()
+        with patch("app.services.recommend_service._get_predictor") as mp:
+            mp.return_value = MagicMock(predict=lambda **kw: _mock_ml_pred())
+            resp = client.post("/api/predict", json={
+                "ev_model_ids": [harrier.id],
+                "daily_distance_km": 40.0,
+            })
+        assert resp.status_code == 200
+        pred = resp.json()["predictions"][0]
+        assert pred["verdict"] == "Estimate only"

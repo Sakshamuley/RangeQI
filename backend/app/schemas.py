@@ -10,6 +10,7 @@ DrivingStyle = Literal["aggressive", "normal", "calm"]
 BodyType = Literal["hatchback", "sedan", "compact_suv", "suv", "mpv"]
 RankBy = Literal["margin", "energy", "price"]
 DataQualityLevel = Literal["high", "medium", "low"]
+Verdict = Literal["Suitable", "Estimate only", "Marginal", "Not suitable"]
 
 
 # ── Input schemas ─────────────────────────────────────────────────────────────
@@ -106,7 +107,7 @@ class SuitabilityResult(BaseModel):
       Not suitable if p50_range < required_km
       M = (R10 - Dr) / Dr (conservative P10 margin)
     """
-    verdict: Literal["Suitable", "Marginal", "Not suitable"]
+    verdict: Verdict
     required_km: float
     p10_range_km: float
     p50_range_km: float
@@ -143,7 +144,7 @@ class EVRecommendResult(BaseModel):
     spec_source_url: str | None = None
     verified: bool = False
     predicted_range: RangeQuantiles
-    verdict: Literal["Suitable", "Marginal", "Not suitable"]
+    verdict: Verdict
     verdict_detail: Literal["needs_one_charge_stop"] | None = None
     range_margin_km: float          # P10 conservative margin: R10 - Dr
     range_margin_pct: float         # P10 relative margin (%): (R10 - Dr) / Dr * 100
@@ -188,7 +189,7 @@ class EVPredictionResult(BaseModel):
     model_name: str
     claimed_range_km: float
     predicted_range: RangeQuantiles
-    verdict: Literal["Suitable", "Marginal", "Not suitable"]
+    verdict: Verdict
     range_margin_km: float          # P10 conservative margin: R10 - Dr
     range_margin_pct: float | None = None
     p50_margin_km: float | None = None

@@ -5,6 +5,7 @@
 
 export const VERDICT_ORDER = {
   Suitable: 0,
+  'Estimate only': 0,
   Marginal: 1,
   'Not suitable': 2,
 }
@@ -32,7 +33,7 @@ export function sortRecommendations(list, rankBy) {
     const priceA = a.ex_showroom_price_lakh ?? Number.POSITIVE_INFINITY
     const priceB = b.ex_showroom_price_lakh ?? Number.POSITIVE_INFINITY
 
-    if (a.verdict === 'Suitable' && rankBy === 'energy') {
+    if ((a.verdict === 'Suitable' || a.verdict === 'Estimate only') && rankBy === 'energy') {
       return (
         a.trip_energy_kwh - b.trip_energy_kwh ||
         b.range_margin_km - a.range_margin_km ||
@@ -41,7 +42,7 @@ export function sortRecommendations(list, rankBy) {
       )
     }
 
-    if (a.verdict === 'Suitable' && rankBy === 'price') {
+    if ((a.verdict === 'Suitable' || a.verdict === 'Estimate only') && rankBy === 'price') {
       const missA = a.ex_showroom_price_lakh == null ? 1 : 0
       const missB = b.ex_showroom_price_lakh == null ? 1 : 0
       return (

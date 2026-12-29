@@ -32,6 +32,9 @@ OSRM_BASE_URL = os.getenv(
 # Phase 3 uses these waypoints as physics-model segments.
 SEGMENT_LENGTH_M: float = 500.0
 
+# Detour factor applied when OSRM is unavailable and straight-line distance is used.
+ROAD_DETOUR_FACTOR: float = 1.3
+
 
 # ── Pure geometry helpers ─────────────────────────────────────────────────────
 
@@ -247,15 +250,26 @@ def summarize_speed_profile(
 def _haversine_fallback(
     lat1: float, lon1: float, lat2: float, lon2: float, reason: str
 ) -> dict[str, Any]:
-    """Straight-line fallback when OSRM is unavailable."""
-    dist_m = haversine_m(lat1, lon1, lat2, lon2)
+    """Straight-line × 1.3 fallback when OSRM is unavailable."""
+    raw_dist_m = haversine_m(lat1, lon1, lat2, lon2)
+    dist_m = raw_dist_m * ROAD_DETOUR_FACTOR
     # Assume 60 km/h average — flagged as assumed
     assumed_speed_kmh = 60.0
     duration_s = (dist_m / 1000.0) / assumed_speed_kmh * 3600.0
-    # Simple two-point geometry along straight line
+    # Simple two-point geometry along straight line (real coords for map & elevation)
     waypoints = interpolate_polyline(
         [[lon1, lat1], [lon2, lat2]], segment_m=SEGMENT_LENGTH_M
     )
+    segment_lengths_m = [
+        round(
+            haversine_m(
+                waypoints[i - 1]["lat"], waypoints[i - 1]["lon"],
+                waypoints[i]["lat"], waypoints[i]["lon"],
+            ) * ROAD_DETOUR_FACTOR,
+            3,
+        )
+        for i in range(1, len(waypoints))
+    ]
     seg_speeds = [assumed_speed_kmh] * max(len(waypoints) - 1, 0)
     summary = summarize_speed_profile(seg_speeds, waypoints, assumed_speed_kmh)
     return {
@@ -263,12 +277,15 @@ def _haversine_fallback(
         "duration_s": round(duration_s, 1),
         "avg_speed_kmh": assumed_speed_kmh,
         "waypoints": waypoints,
+        "segment_lengths_m": segment_lengths_m,
         "segment_speeds_kmh": seg_speeds,
+        "distance_factor": ROAD_DETOUR_FACTOR,
         **summary,
         "fallback": True,
         "fallback_reason": (
             f"OSRM route unavailable ({reason}). "
-            "Using straight-line distance and assumed speed of 60 km/h."
+            f"Using straight-line × {ROAD_DETOUR_FACTOR} road estimate "
+            "and assumed speed of 60 km/h."
         ),
     }
 

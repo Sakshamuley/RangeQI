@@ -6,6 +6,8 @@
 export const PLAIN_VERDICT_LABELS = {
   Suitable: 'Comfortable',
   suitable: 'Comfortable',
+  'Estimate only': 'Estimate only',
+  estimate_only: 'Estimate only',
   Marginal: 'Tight',
   marginal: 'Tight',
   'Not suitable': "Won't make it",

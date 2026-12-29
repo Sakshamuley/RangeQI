@@ -131,6 +131,57 @@ def _segments_from_route(
     return result
 
 
+def _build_return_route_and_segments(
+    route_info: dict,
+    segments: list[SegmentData],
+    req: Any,
+) -> tuple[dict, list[SegmentData]]:
+    """
+    Build the return-leg route dictionary and segments for a round trip:
+      - Swap elevation gain/loss and start/end elevation
+      - Reverse segment order and negate every slope
+      - Reverse route bearing (+180 deg) and recalculate headwind
+    """
+    return_segments = [
+        SegmentData(gradient=-seg.gradient, length_m=seg.length_m, speed_kmh=seg.speed_kmh)
+        for seg in reversed(segments)
+    ]
+
+    out_bearing = float(route_info.get("route_bearing_deg") or 0.0)
+    ret_bearing = (out_bearing + 180.0) % 360.0
+
+    # Resolve outward wind (request override takes precedence over weather API)
+    w_spd, w_dir, out_headwind = _resolve_wind(route_info, req)
+    if w_spd is not None and w_dir is not None:
+        ret_headwind = compute_headwind_mps(w_spd, w_dir, ret_bearing)
+    else:
+        # Direct headwind without compass angle becomes an equal tailwind on return
+        ret_headwind = round(-float(out_headwind), 3)
+
+    ret_route = dict(route_info)
+    ret_route["elevation_gain_m"] = route_info["elevation_loss_m"]
+    ret_route["elevation_loss_m"] = route_info["elevation_gain_m"]
+    out_start_elev = route_info.get("start_elevation_m", 0.0)
+    out_end_elev = route_info.get("end_elevation_m", out_start_elev)
+    ret_route["start_elevation_m"] = out_end_elev
+    ret_route["end_elevation_m"] = out_start_elev
+    ret_route["route_bearing_deg"] = round(ret_bearing, 1)
+    ret_route["headwind_mps"] = ret_headwind
+    if route_info.get("segment_speeds_kmh"):
+        ret_route["segment_speeds_kmh"] = list(reversed(route_info["segment_speeds_kmh"]))
+
+    # Clear user wind_direction_deg mismatch? Keep w_spd/w_dir so _resolve_wind recomputes
+    # identically when w_dir is provided, or keep ret_headwind directly when w_dir is None.
+    if w_dir is not None:
+        ret_route["wind_speed_mps"] = w_spd
+        ret_route["wind_direction_deg"] = w_dir
+    else:
+        ret_route["wind_speed_mps"] = w_spd
+        ret_route["wind_direction_deg"] = None
+
+    return ret_route, return_segments
+
+
 def _resolve_wind(route_info: dict, req: Any) -> tuple[float | None, float | None, float]:
     """
     Resolve effective (wind_speed_mps, wind_direction_deg, headwind_mps),
@@ -194,9 +245,11 @@ def _verdict(
     p10_range: float,
     p50_range: float,
     required_km: float,
-) -> Literal["Suitable", "Marginal", "Not suitable"]:
+    *,
+    is_estimated: bool = False,
+) -> Literal["Suitable", "Estimate only", "Marginal", "Not suitable"]:
     if p10_range >= required_km:
-        return "Suitable"
+        return "Estimate only" if is_estimated else "Suitable"
     if p50_range >= required_km:
         return "Marginal"
     return "Not suitable"
@@ -215,7 +268,7 @@ def _verdict_detail(
     return None
 
 
-TIER_ORDER = {"Suitable": 0, "Marginal": 1, "Not suitable": 2}
+TIER_ORDER = {"Suitable": 0, "Estimate only": 0, "Marginal": 1, "Not suitable": 2}
 
 
 def _ev_to_feature_row(
@@ -317,6 +370,93 @@ def build_request_data_quality(
     )
 
 
+def _predict_single_leg(
+    predictor: QuantilePredictor,
+    ev: EVSpecs,
+    route_info: dict,
+    segments: list[SegmentData],
+    req: Any,
+    luggage_kg: float,
+    headwind_mps: float,
+) -> Any:
+    distance_km = route_info["distance_km"]
+    gain_m = route_info["elevation_gain_m"]
+    loss_m = route_info["elevation_loss_m"]
+    mean_grad = ((gain_m + loss_m) / 2.0) / max(distance_km, 1.0)
+    gain_per_km = gain_m / max(distance_km, 1.0)
+    loss_per_km = loss_m / max(distance_km, 1.0)
+    spd_feats = _route_speed_features(route_info, route_info["avg_speed_kmh"])
+    return predictor.predict(
+        ev=ev,
+        distance_km=distance_km,
+        mean_gradient_mpkm=mean_grad,
+        elevation_gain_per_km=gain_per_km,
+        elevation_loss_per_km=loss_per_km,
+        avg_speed_kmh=route_info["avg_speed_kmh"],
+        highway_fraction=spd_feats["highway_fraction"],
+        temperature_c=route_info["temperature_c"],
+        num_passengers=req.num_passengers,
+        ac_on=req.ac_on,
+        driving_style=req.driving_style,
+        elevation_gain_m=gain_m,
+        elevation_loss_m=loss_m,
+        urban_fraction=spd_feats["urban_fraction"],
+        mixed_fraction=spd_feats["mixed_fraction"],
+        speed_std_kmh=spd_feats["speed_std_kmh"],
+        headwind_mps=headwind_mps,
+        luggage_kg=luggage_kg,
+        segments=segments,
+    )
+
+
+def _predict_round_trip_evs_vectorised(
+    evs: list[EVModel],
+    route_info: dict,
+    req: Any,
+    segments: list[SegmentData],
+) -> tuple[Sequence[float | None], Sequence[float | None], Sequence[float | None], bool, list[str]]:
+    """
+    Predict per-EV Wh/km quantiles across one way or both legs of a round trip.
+    On round trips, runs outward and return legs separately (swapped elevation
+    gain/loss, reversed negated slopes, recalculated headwind) and averages them.
+    """
+    out_p10s, out_p50s, out_p90s, out_ok, out_warns = _predict_all_evs_vectorised(
+        evs, route_info, req, segments=segments
+    )
+    if not getattr(req, "round_trip", False):
+        return out_p10s, out_p50s, out_p90s, out_ok, out_warns
+
+    ret_route, ret_segs = _build_return_route_and_segments(route_info, segments, req)
+    ret_req = req
+    if getattr(req, "wind_speed_mps", None) is not None and getattr(req, "wind_direction_deg", None) is None:
+        # Avoid _resolve_wind overriding return headwind with the outward scalar headwind
+        class _RetReq:
+            driving_style = req.driving_style
+            num_passengers = req.num_passengers
+            ac_on = req.ac_on
+            round_trip = True
+            luggage_kg = getattr(req, "luggage_kg", 0.0)
+            wind_speed_mps = None
+            wind_direction_deg = None
+
+        ret_req = _RetReq()
+
+    ret_p10s, ret_p50s, ret_p90s, ret_ok, ret_warns = _predict_all_evs_vectorised(
+        evs, ret_route, ret_req, segments=ret_segs
+    )
+
+    def _avg_pair(a: float | None, b: float | None) -> float | None:
+        if a is None or b is None:
+            return None
+        return round(0.5 * (a + b), 2)
+
+    avg_p10s = [_avg_pair(a, b) for a, b in zip(out_p10s, ret_p10s)]
+    avg_p50s = [_avg_pair(a, b) for a, b in zip(out_p50s, ret_p50s)]
+    avg_p90s = [_avg_pair(a, b) for a, b in zip(out_p90s, ret_p90s)]
+    warns = list(dict.fromkeys([*out_warns, *ret_warns]))
+    return avg_p10s, avg_p50s, avg_p90s, (out_ok and ret_ok), warns
+
+
 def _evaluate_ev(
     ev_row: EVModel,
     segments: list[SegmentData],
@@ -330,7 +470,7 @@ def _evaluate_ev(
     ml_p50: float | None = None,
     ml_p90: float | None = None,
 ) -> EVRecommendResult:
-    """Run physics + ML for one EV and return the result object."""
+    """Run physics + ML for one EV (separate outward/return legs when round_trip=True)."""
     usable = ev_row.usable_battery_kwh or ev_row.battery_capacity_kwh * 0.95
     ev = EVSpecs(
         battery_capacity_kwh=ev_row.battery_capacity_kwh,
@@ -341,11 +481,11 @@ def _evaluate_ev(
         motor_power_kw=ev_row.motor_power_kw,
     )
 
-    # ── Physics model (calibrated config + wind + OSRM segment speeds) ──────
+    is_round_trip = bool(getattr(req, "round_trip", False))
     luggage_kg = float(getattr(req, "luggage_kg", 0.0) or 0.0)
-    _, _, headwind_mps = _resolve_wind(route_info, req)
-    eff_cfg = replace(_CALIBRATED_CONFIG, v_wind_mps=headwind_mps)
-    phys_result = simulate_energy(
+    _, out_w_dir, out_headwind_mps = _resolve_wind(route_info, req)
+    out_cfg = replace(_CALIBRATED_CONFIG, v_wind_mps=out_headwind_mps)
+    out_phys = simulate_energy(
         ev=ev,
         segments=segments,
         avg_speed_kmh=route_info["avg_speed_kmh"],
@@ -355,47 +495,83 @@ def _evaluate_ev(
         ac_on=req.ac_on,
         altitude_m=route_info.get("start_elevation_m", 0.0),
         luggage_kg=luggage_kg,
-        config=eff_cfg,
+        config=out_cfg,
     )
+
+    ret_route: dict | None = None
+    ret_segs: list[SegmentData] | None = None
+    ret_headwind_mps = -out_headwind_mps
+
+    if is_round_trip:
+        ret_route, ret_segs = _build_return_route_and_segments(route_info, segments, req)
+        ret_headwind_mps = (
+            float(ret_route["headwind_mps"])
+            if out_w_dir is not None or getattr(req, "wind_speed_mps", None) is None
+            else round(-out_headwind_mps, 3)
+        )
+        ret_cfg = replace(_CALIBRATED_CONFIG, v_wind_mps=ret_headwind_mps)
+        ret_phys = simulate_energy(
+            ev=ev,
+            segments=ret_segs,
+            avg_speed_kmh=ret_route["avg_speed_kmh"],
+            temperature_c=ret_route["temperature_c"],
+            driving_style=req.driving_style,
+            num_passengers=req.num_passengers,
+            ac_on=req.ac_on,
+            altitude_m=ret_route.get("start_elevation_m", 0.0),
+            luggage_kg=luggage_kg,
+            config=ret_cfg,
+        )
+        breakdown = EnergyTermBreakdown(
+            aero_wh_per_km=round(0.5 * (out_phys.aero_wh_per_km + ret_phys.aero_wh_per_km), 2),
+            rolling_wh_per_km=round(0.5 * (out_phys.rolling_wh_per_km + ret_phys.rolling_wh_per_km), 2),
+            gradient_wh_per_km=round(0.5 * (out_phys.gradient_wh_per_km + ret_phys.gradient_wh_per_km), 2),
+            inertia_wh_per_km=round(0.5 * (out_phys.inertia_wh_per_km + ret_phys.inertia_wh_per_km), 2),
+            regen_wh_per_km=round(0.5 * (out_phys.regen_wh_per_km + ret_phys.regen_wh_per_km), 2),
+            auxiliary_wh_per_km=round(0.5 * (out_phys.auxiliary_wh_per_km + ret_phys.auxiliary_wh_per_km), 2),
+            hvac_wh_per_km=round(0.5 * (out_phys.hvac_wh_per_km + ret_phys.hvac_wh_per_km), 2),
+            total_wh_per_km=round(0.5 * (out_phys.total_wh_per_km + ret_phys.total_wh_per_km), 2),
+        )
+        wh_per_km = breakdown.total_wh_per_km
+        leg_km = trip_distance_km / 2.0
+        trip_energy_kwh = round((out_phys.total_wh_per_km * leg_km + ret_phys.total_wh_per_km * leg_km) / 1000.0, 3)
+    else:
+        breakdown = EnergyTermBreakdown(
+            aero_wh_per_km=out_phys.aero_wh_per_km,
+            rolling_wh_per_km=out_phys.rolling_wh_per_km,
+            gradient_wh_per_km=out_phys.gradient_wh_per_km,
+            inertia_wh_per_km=out_phys.inertia_wh_per_km,
+            regen_wh_per_km=out_phys.regen_wh_per_km,
+            auxiliary_wh_per_km=out_phys.auxiliary_wh_per_km,
+            hvac_wh_per_km=out_phys.hvac_wh_per_km,
+            total_wh_per_km=out_phys.total_wh_per_km,
+        )
+        wh_per_km = out_phys.total_wh_per_km
+        trip_energy_kwh = round(wh_per_km * trip_distance_km / 1000.0, 3)
 
     # ── ML quantile predictor (vectorised results passed in) ──────────────────
     if ml_p10 is None or ml_p50 is None or ml_p90 is None:
-        # Fallback: individual call (should not happen in normal flow)
         predictor = _get_predictor()
-        distance_km = route_info["distance_km"]
-        gain_m  = route_info["elevation_gain_m"]
-        loss_m  = route_info["elevation_loss_m"]
-        mean_grad = ((gain_m + loss_m) / 2.0) / max(distance_km, 1.0)
-        gain_per_km = gain_m / max(distance_km, 1.0)
-        loss_per_km = loss_m / max(distance_km, 1.0)
-        spd_feats = _route_speed_features(route_info, route_info["avg_speed_kmh"])
-        ml_pred = predictor.predict(
-            ev=ev,
-            distance_km=distance_km,
-            mean_gradient_mpkm=mean_grad,
-            elevation_gain_per_km=gain_per_km,
-            elevation_loss_per_km=loss_per_km,
-            avg_speed_kmh=route_info["avg_speed_kmh"],
-            highway_fraction=spd_feats["highway_fraction"],
-            temperature_c=route_info["temperature_c"],
-            num_passengers=req.num_passengers,
-            ac_on=req.ac_on,
-            driving_style=req.driving_style,
-            elevation_gain_m=gain_m,
-            elevation_loss_m=loss_m,
-            urban_fraction=spd_feats["urban_fraction"],
-            mixed_fraction=spd_feats["mixed_fraction"],
-            speed_std_kmh=spd_feats["speed_std_kmh"],
-            headwind_mps=headwind_mps,
-            luggage_kg=luggage_kg,
-            segments=segments,
+        out_pred = _predict_single_leg(
+            predictor, ev, route_info, segments, req, luggage_kg, out_headwind_mps
         )
-        for w in ml_pred.warnings:
+        for w in out_pred.warnings:
             if w not in warnings_out:
                 warnings_out.append(w)
-        ml_p10 = ml_pred.p10_wh_per_km
-        ml_p50 = ml_pred.p50_wh_per_km
-        ml_p90 = ml_pred.p90_wh_per_km
+        if is_round_trip and ret_route is not None and ret_segs is not None:
+            ret_pred = _predict_single_leg(
+                predictor, ev, ret_route, ret_segs, req, luggage_kg, ret_headwind_mps
+            )
+            for w in ret_pred.warnings:
+                if w not in warnings_out:
+                    warnings_out.append(w)
+            ml_p10 = 0.5 * (out_pred.p10_wh_per_km + ret_pred.p10_wh_per_km)
+            ml_p50 = 0.5 * (out_pred.p50_wh_per_km + ret_pred.p50_wh_per_km)
+            ml_p90 = 0.5 * (out_pred.p90_wh_per_km + ret_pred.p90_wh_per_km)
+        else:
+            ml_p10 = out_pred.p10_wh_per_km
+            ml_p50 = out_pred.p50_wh_per_km
+            ml_p90 = out_pred.p90_wh_per_km
 
     # ── Range bands ───────────────────────────────────────────────────────────
     # ML gives Wh/km quantiles; higher Wh/km = worse (less range)
@@ -405,7 +581,8 @@ def _evaluate_ev(
     p50_range = phys_range_km(ev, ml_p50)   # expected
     p90_range = phys_range_km(ev, ml_p10)   # optimistic
 
-    verd = _verdict(p10_range, p50_range, required_km)
+    is_estimated = bool(route_info.get("route_fallback") or route_info.get("elevation_fallback"))
+    verd = _verdict(p10_range, p50_range, required_km, is_estimated=is_estimated)
     verd_detail = _verdict_detail(p10_range, required_km)
     denom_km = max(required_km, 1.0)
     # Paper margin: M = (R10 - Dr) / Dr from conservative P10 range
@@ -414,21 +591,8 @@ def _evaluate_ev(
     p50_margin_km  = round(p50_range - required_km, 1)
     p50_margin_pct = round((p50_range - required_km) / denom_km * 100.0, 1)
 
-    # ── Energy and cost ───────────────────────────────────────────────────────
-    wh_per_km       = phys_result.total_wh_per_km
-    trip_energy_kwh = round(wh_per_km * trip_distance_km / 1000.0, 3)
-    trip_cost_inr   = round(trip_energy_kwh * ELECTRICITY_PRICE_INR_PER_KWH, 2)
-
-    breakdown = EnergyTermBreakdown(
-        aero_wh_per_km=phys_result.aero_wh_per_km,
-        rolling_wh_per_km=phys_result.rolling_wh_per_km,
-        gradient_wh_per_km=phys_result.gradient_wh_per_km,
-        inertia_wh_per_km=phys_result.inertia_wh_per_km,
-        regen_wh_per_km=phys_result.regen_wh_per_km,
-        auxiliary_wh_per_km=phys_result.auxiliary_wh_per_km,
-        hvac_wh_per_km=phys_result.hvac_wh_per_km,
-        total_wh_per_km=phys_result.total_wh_per_km,
-    )
+    # ── Cost ──────────────────────────────────────────────────────────────────
+    trip_cost_inr = round(trip_energy_kwh * ELECTRICITY_PRICE_INR_PER_KWH, 2)
 
     ev_warnings, ev_data_quality = build_ev_data_quality(ev_row)
 
@@ -612,9 +776,9 @@ def _sort_with_tiebreak(
         tier = TIER_ORDER[r.verdict]
         price_missing = r.ex_showroom_price_lakh is None
         price = r.ex_showroom_price_lakh if r.ex_showroom_price_lakh is not None else float("inf")
-        if r.verdict == "Suitable" and rank_by == "energy":
+        if r.verdict in ("Suitable", "Estimate only") and rank_by == "energy":
             return (tier, 0, r.trip_energy_kwh, -r.range_margin_km, price, r.model_name)
-        if r.verdict == "Suitable" and rank_by == "price":
+        if r.verdict in ("Suitable", "Estimate only") and rank_by == "price":
             return (tier, 0, int(price_missing), price, r.trip_energy_kwh, -r.range_margin_km, r.model_name)
         return (
             tier,
@@ -696,6 +860,22 @@ def recommend(
     if req.body_type:
         q = q.filter(EVModel.body_type == req.body_type)
     evs = q.order_by(EVModel.model_name).all()
+
+    candidate_count_before_seats = len(evs)
+    evs = [ev for ev in evs if ev.seats >= req.num_passengers]
+    seats_excluded = candidate_count_before_seats - len(evs)
+    if seats_excluded > 0:
+        if evs:
+            fallback_warnings.append(
+                f"{seats_excluded} EV(s) excluded because they have fewer than "
+                f"{req.num_passengers} seats (including the driver)."
+            )
+        else:
+            fallback_warnings.append(
+                f"No EVs have enough seats for {req.num_passengers} people "
+                "(including the driver). Try lowering the passenger count."
+            )
+
     candidate_count_before_price = len(evs)
 
     null_price_excluded = 0
@@ -725,8 +905,8 @@ def recommend(
                     f"because ex-showroom price is not yet published."
                 )
 
-    # ── 3. Phase 5: Vectorised ML prediction ─────────────────────────────────
-    ml_p10s, ml_p50s, ml_p90s, ml_available, ml_warns = _predict_all_evs_vectorised(
+    # ── 3. Phase 5: Vectorised ML prediction (separate legs on round trip) ──
+    ml_p10s, ml_p50s, ml_p90s, ml_available, ml_warns = _predict_round_trip_evs_vectorised(
         evs, route_info, req, segments=segments
     )
     if not ml_available:
@@ -763,7 +943,8 @@ def recommend(
             "No EV could be evaluated. Check that all required physics specs are populated."
         )
     elif not evs:
-        fallback_warnings.append("No EVs match the given filters.")
+        if not (seats_excluded > 0 and candidate_count_before_price == 0):
+            fallback_warnings.append("No EVs match the given filters.")
 
     # ── 5. Assign tie groups then sort ────────────────────────────────────────
     has_published_price = any(r.ex_showroom_price_lakh is not None for r in results)
@@ -777,11 +958,18 @@ def recommend(
     results = _sort_with_tiebreak(results, rank_by=effective_rank_by)
 
     # ── 6. Counts and closest EVs ─────────────────────────────────────────────
-    feasible_count  = sum(1 for r in results if r.verdict == "Suitable")
-    marginal_count  = sum(1 for r in results if r.verdict == "Marginal")
+    feasible_count = sum(1 for r in results if r.verdict == "Suitable")
+    estimate_only_count = sum(1 for r in results if r.verdict == "Estimate only")
+    marginal_count = sum(1 for r in results if r.verdict == "Marginal")
+
+    if estimate_only_count > 0:
+        fallback_warnings.append(
+            "Route or elevation data is unavailable, so qualifying EVs are marked "
+            "'Estimate only' rather than confirmed Suitable."
+        )
 
     has_suitable = feasible_count > 0
-    if not has_suitable and results:
+    if not has_suitable and estimate_only_count == 0 and results:
         fallback_warnings.append(
             "No EV is Suitable for this trip. "
             "The three closest options are marked below."

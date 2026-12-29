@@ -72,7 +72,7 @@ export default function FineTuneSection({
 
           <div>
             <label htmlFor="passengers-range" className="flex justify-between text-sm font-medium text-ink">
-              <span>People in the car</span>
+              <span>People in the car <span className="font-normal text-muted">(includes driver)</span></span>
               <span className="text-accent-deep">{numPassengers}</span>
             </label>
             <input

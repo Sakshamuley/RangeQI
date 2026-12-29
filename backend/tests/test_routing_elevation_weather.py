@@ -219,6 +219,54 @@ async def test_osrm_fallback_on_http_error(monkeypatch):
     assert len(result["waypoints"]) >= 2      # at least start + end
 
 
+def test_haversine_fallback_applies_1_3_road_factor():
+    """_haversine_fallback must apply the promised 1.3x road factor to total, duration, and segments."""
+    from app.services.osrm_service import _haversine_fallback, haversine_m
+
+    lat1, lon1, lat2, lon2 = 18.52, 73.86, 19.08, 72.88
+    raw_m = haversine_m(lat1, lon1, lat2, lon2)
+    expected_m = raw_m * 1.3
+
+    result = _haversine_fallback(lat1, lon1, lat2, lon2, "simulated timeout")
+
+    assert result["distance_km"] == pytest.approx(expected_m / 1000.0, rel=1e-3)
+    assert result["duration_s"] == pytest.approx((expected_m / 1000.0) / 60.0 * 3600.0, rel=1e-3)
+    assert "segment_lengths_m" in result
+    assert len(result["segment_lengths_m"]) == len(result["waypoints"]) - 1
+    assert sum(result["segment_lengths_m"]) == pytest.approx(expected_m, rel=1e-3)
+    assert "1.3" in result["fallback_reason"]
+
+
+@pytest.mark.anyio
+async def test_full_route_scales_fallback_segment_distances_and_preserves_elevation(monkeypatch):
+    """In route fallback mode, gradient_segments lengths sum to 1.3x straight-line while gain is preserved."""
+    import app.services.elevation_service as elev_svc
+    import app.services.osrm_service as osrm_svc
+    from app.services.route_service import get_full_route
+
+    async def _fail_osrm(url: str):
+        raise ConnectionError("OSRM down")
+
+    async def _climb_elev(locations):
+        return [10.0 * i for i in range(len(locations))]
+
+    monkeypatch.setattr(osrm_svc, "_osrm_get", _fail_osrm)
+    monkeypatch.setattr(elev_svc, "_elevation_post", _climb_elev)
+    monkeypatch.delenv("OPENWEATHER_API_KEY", raising=False)
+
+    lat1, lon1, lat2, lon2 = 18.52, 73.86, 18.62, 73.96
+    raw_m = osrm_svc.haversine_m(lat1, lon1, lat2, lon2)
+    full = await get_full_route(lat1, lon1, lat2, lon2)
+
+    assert full["route_fallback"] is True
+    assert full["distance_km"] == pytest.approx((raw_m * 1.3) / 1000.0, rel=1e-3)
+    total_seg_m = sum(length for _, length in full["gradient_segments"])
+    assert total_seg_m == pytest.approx(raw_m * 1.3, rel=1e-3)
+    # Net elevation change computed from gradient * length must match start -> end elevation
+    net_delta = sum(grad * length for grad, length in full["gradient_segments"])
+    assert net_delta == pytest.approx(full["end_elevation_m"] - full["start_elevation_m"], abs=0.5)
+
+
 @pytest.mark.anyio
 async def test_osrm_success(monkeypatch):
     """When _osrm_get returns a valid OSRM response, fallback must be False."""
@@ -412,6 +460,224 @@ async def test_weather_success(monkeypatch):
     assert result["fallback"] is False
     assert result["api_used"] is True
     assert result["temperature_c"] == pytest.approx(32.5)
+
+
+def test_current_india_season_maps_all_months():
+    """current_india_season must map all 12 calendar months to India's season at search time."""
+    from datetime import date
+
+    from app.services.weather_service import SEASON_TEMPS, current_india_season
+
+    expected = {
+        1: "winter",
+        2: "winter",
+        3: "spring",
+        4: "summer",
+        5: "summer",
+        6: "summer",
+        7: "monsoon",
+        8: "monsoon",
+        9: "monsoon",
+        10: "autumn",
+        11: "winter",
+        12: "winter",
+    }
+    for month, season in expected.items():
+        got = current_india_season(date(2026, month, 15))
+        assert got == season, f"month {month}: expected {season}, got {got}"
+        assert got in SEASON_TEMPS
+
+
+@pytest.mark.anyio
+async def test_fetch_temperature_defaults_to_current_season_and_keeps_explicit(monkeypatch):
+    """When season is omitted, use current_india_season(); when supplied, keep it."""
+    import app.services.weather_service as svc
+
+    monkeypatch.delenv("OPENWEATHER_API_KEY", raising=False)
+    monkeypatch.setattr(svc, "current_india_season", lambda dt=None: "winter")
+
+    default_res = await svc.fetch_temperature(18.52, 73.86)
+    assert default_res["temperature_c"] == svc.SEASON_TEMPS["winter"]
+    assert "winter" in default_res["fallback_reason"]
+
+    explicit_res = await svc.fetch_temperature(18.52, 73.86, season="monsoon")
+    assert explicit_res["temperature_c"] == svc.SEASON_TEMPS["monsoon"]
+    assert "monsoon" in explicit_res["fallback_reason"]
+
+
+@pytest.mark.anyio
+async def test_get_full_route_uses_current_season_and_keeps_explicit(monkeypatch):
+    """get_full_route must derive season dynamically when omitted and keep explicit season."""
+    import app.services.elevation_service as elev_svc
+    import app.services.osrm_service as osrm_svc
+    import app.services.weather_service as wx_svc
+    from app.services.route_service import get_full_route
+
+    async def _ok_osrm(url: str):
+        return {
+            "routes": [{
+                "distance": 10_000.0,
+                "duration": 600.0,
+                "geometry": {"type": "LineString", "coordinates": [[73.86, 18.52], [73.92, 18.58]]},
+            }]
+        }
+
+    async def _ok_elev(locations):
+        return [100.0] * len(locations)
+
+    monkeypatch.setattr(osrm_svc, "_osrm_get", _ok_osrm)
+    monkeypatch.setattr(elev_svc, "_elevation_post", _ok_elev)
+    monkeypatch.delenv("OPENWEATHER_API_KEY", raising=False)
+    monkeypatch.setattr(wx_svc, "current_india_season", lambda dt=None: "winter")
+
+    default_full = await get_full_route(18.52, 73.86, 18.58, 73.92)
+    assert default_full["temperature_c"] == wx_svc.SEASON_TEMPS["winter"]
+
+    explicit_full = await get_full_route(18.52, 73.86, 18.58, 73.92, season="summer")
+    assert explicit_full["temperature_c"] == wx_svc.SEASON_TEMPS["summer"]
+
+
+def test_route_elevation_endpoint_defaults_to_current_season(monkeypatch):
+    """GET /api/route-elevation omits season -> current India season; explicit ?season= wins."""
+    from unittest.mock import AsyncMock, patch
+
+    from app.api.routes import router as api_router
+    from app.database import get_db
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    seen_seasons: list[str | None] = []
+
+    async def _fake_route(lat1, lon1, lat2, lon2, season=None, db=None):
+        seen_seasons.append(season)
+        return {
+            "distance_km": 10.0,
+            "duration_s": 600.0,
+            "avg_speed_kmh": 60.0,
+            "elevation_gain_m": 0.0,
+            "elevation_loss_m": 0.0,
+            "start_elevation_m": 0.0,
+            "end_elevation_m": 0.0,
+            "temperature_c": 18.0,
+            "waypoints": [],
+            "profile": [],
+            "gradient_segments": [],
+            "fallback_warnings": [],
+            "route_fallback": False,
+            "elevation_fallback": False,
+            "weather_fallback": False,
+        }
+
+    test_app = FastAPI()
+    test_app.include_router(api_router, prefix="/api")
+    test_app.dependency_overrides[get_db] = lambda: None
+
+    with patch("app.api.routes.get_full_route", new=AsyncMock(side_effect=_fake_route)):
+        with TestClient(test_app) as c:
+            r1 = c.get("/api/route-elevation?start_lat=18.52&start_lon=73.86&end_lat=18.58&end_lon=73.92")
+            assert r1.status_code == 200
+            r2 = c.get("/api/route-elevation?start_lat=18.52&start_lon=73.86&end_lat=18.58&end_lon=73.92&season=summer")
+            assert r2.status_code == 200
+
+    assert seen_seasons == [None, "summer"]
+
+
+@pytest.mark.anyio
+async def test_cached_route_does_not_cache_or_serve_fallback_results(monkeypatch):
+    """Fallback OSRM results must never be written to api_cache or served from it."""
+    import app.services.osrm_service as osrm_svc
+    from app.models import ApiCache, Base
+    from app.services.cache import cache_set, make_key
+    from app.services.route_service import _cached_route
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+
+    try:
+        # 1) Failure must NOT be persisted to cache
+        async def _fail(url: str):
+            raise ConnectionError("OSRM down")
+
+        monkeypatch.setattr(osrm_svc, "_osrm_get", _fail)
+        res = await _cached_route(18.52, 73.86, 19.08, 72.88, db)
+        assert res["fallback"] is True
+        assert db.query(ApiCache).count() == 0
+
+        # 2) Pre-existing fallback entry in cache must be ignored and refetched
+        key = make_key("osrm_v2", lat1=18.52, lon1=73.86, lat2=19.08, lon2=72.88)
+        cache_set(db, key, {"fallback": True, "distance_km": 99.0, "waypoints": []})
+
+        async def _ok(url: str):
+            return {
+                "routes": [{
+                    "distance": 120_000.0,
+                    "duration": 5_400.0,
+                    "geometry": {"type": "LineString", "coordinates": [[73.86, 18.52], [72.88, 19.08]]},
+                }]
+            }
+
+        monkeypatch.setattr(osrm_svc, "_osrm_get", _ok)
+        res2 = await _cached_route(18.52, 73.86, 19.08, 72.88, db)
+        assert res2["fallback"] is False
+        assert res2["distance_km"] == pytest.approx(120.0)
+    finally:
+        db.close()
+
+
+@pytest.mark.anyio
+async def test_cached_elevation_does_not_cache_or_serve_fallback_results(monkeypatch):
+    """Fallback elevation results must never be written to api_cache or served from it."""
+    import app.services.elevation_service as elev_svc
+    from app.models import ApiCache, Base
+    from app.services.cache import cache_set, make_key
+    from app.services.resilience import reset_all_breakers
+    from app.services.route_service import _cached_elevation
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    reset_all_breakers()
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    waypoints = [
+        {"lat": 18.52, "lon": 73.86},
+        {"lat": 18.53, "lon": 73.87},
+        {"lat": 18.54, "lon": 73.88},
+        {"lat": 18.55, "lon": 73.89},
+    ]
+
+    try:
+        # 1) Failure must NOT be persisted to cache
+        async def _fail_primary(locations):
+            raise ConnectionError("primary down")
+
+        async def _fail_backup(locations, url):
+            raise ConnectionError("backup down")
+
+        monkeypatch.setattr(elev_svc, "_elevation_post", _fail_primary)
+        monkeypatch.setattr(elev_svc, "_elevation_backup_post", _fail_backup)
+        res = await _cached_elevation(18.52, 73.86, 18.55, 73.89, waypoints, db)
+        assert res["elevation_fallback"] is True
+        assert db.query(ApiCache).count() == 0
+
+        # 2) Pre-existing fallback entry in cache must be ignored and refetched
+        reset_all_breakers()
+        key = make_key("elev", lat1=18.52, lon1=73.86, lat2=18.55, lon2=73.89, n=len(waypoints))
+        cache_set(db, key, {"elevation_fallback": True, "elevation_gain_m": 0.0, "gradient_segments": []})
+
+        async def _ok_primary(locations):
+            return [100.0, 120.0, 140.0, 160.0]
+
+        monkeypatch.setattr(elev_svc, "_elevation_post", _ok_primary)
+        res2 = await _cached_elevation(18.52, 73.86, 18.55, 73.89, waypoints, db)
+        assert res2["elevation_fallback"] is False
+        assert res2["elevation_gain_m"] > 20.0
+    finally:
+        reset_all_breakers()
+        db.close()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

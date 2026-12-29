@@ -8,6 +8,7 @@ temperatures and sets a visible fallback flag.
 Season averages are representative of North/West India plains:
   summer (Apr–Jun): 38 °C
   monsoon (Jul–Sep): 28 °C
+  autumn (Oct):      24 °C
   winter (Nov–Feb):  18 °C
   spring (Mar):      26 °C
 """
@@ -17,6 +18,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -26,14 +28,31 @@ from app.services.resilience import WEATHER_TIMEOUT, call_with_retry, safe_error
 logger = logging.getLogger(__name__)
 
 OPENWEATHER_URL = "https://api.openweathermap.org/data/2.5/weather"
+_IST = timezone(timedelta(hours=5, minutes=30))
 
 SEASON_TEMPS: dict[str, float] = {
     "summer": 38.0,
     "monsoon": 28.0,
+    "autumn": 24.0,
     "winter": 18.0,
     "spring": 26.0,
 }
 DEFAULT_TEMPERATURE_C = 30.0
+
+
+def current_india_season(dt: date | datetime | None = None) -> str:
+    """Return India's meteorological season for `dt` (or current IST date when omitted)."""
+    ref = dt if dt is not None else datetime.now(_IST)
+    month = ref.month
+    if month in (11, 12, 1, 2):
+        return "winter"
+    if month == 3:
+        return "spring"
+    if month in (4, 5, 6):
+        return "summer"
+    if month in (7, 8, 9):
+        return "monsoon"
+    return "autumn"
 
 
 # ── Pure wind & bearing helpers ──────────────────────────────────────────────
@@ -90,14 +109,15 @@ async def _weather_get(url: str, params: dict) -> dict:
 async def fetch_temperature(
     lat: float,
     lon: float,
-    season: str = "summer",
+    season: str | None = None,
 ) -> dict[str, Any]:
     """
     Fetch current ambient temperature for a location.
 
     Priority:
       1. OpenWeatherMap live reading (if OPENWEATHER_API_KEY is set), with retries + breaker
-      2. Season-average fallback (always available)
+      2. Season-average fallback using `season` if explicitly given, otherwise
+         the current India season at search time (`current_india_season()`).
 
     Returns dict with keys:
       temperature_c (float)
@@ -105,6 +125,7 @@ async def fetch_temperature(
       fallback (bool)
       fallback_reason (str | None)
     """
+    resolved_season = season.strip() if season and season.strip() else current_india_season()
     api_key = os.getenv("OPENWEATHER_API_KEY", "").strip()
 
     if api_key:
@@ -136,18 +157,18 @@ async def fetch_temperature(
             logger.warning("OpenWeatherMap failed (%s)", summary)
             reason = (
                 f"Weather service unavailable ({summary}). "
-                f"Using season-average temperature for '{season}'."
+                f"Using season-average temperature for '{resolved_season}'."
             )
     else:
         reason = (
             "OPENWEATHER_API_KEY not set. "
-            f"Using season-average temperature for '{season}' "
+            f"Using season-average temperature for '{resolved_season}' "
             "(set the key in backend/.env for live data)."
         )
 
     from app.services.service_status import record_service_status
     record_service_status("weather", "degraded", reason)
-    temp = SEASON_TEMPS.get(season, DEFAULT_TEMPERATURE_C)
+    temp = SEASON_TEMPS.get(resolved_season, DEFAULT_TEMPERATURE_C)
     return {
         "temperature_c": temp,
         "wind_speed_mps": 0.0,
