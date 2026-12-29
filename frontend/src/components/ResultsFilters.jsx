@@ -29,6 +29,7 @@ export default function ResultsFilters({
           >
             <option value="All">All EVs</option>
             <option value="Suitable">Comfortable</option>
+            <option value="Estimate only">Estimate only</option>
             <option value="Marginal">Tight</option>
             <option value="Not suitable">Won&apos;t make it</option>
           </select>

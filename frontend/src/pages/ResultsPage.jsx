@@ -168,6 +168,7 @@ export default function ResultsPage() {
     waypoints = [],
   } = data
 
+  const estimateOnlyCount = recommendations.filter((r) => r.verdict === 'Estimate only').length
   const hasFallbacks = Boolean(
     fallback_warnings.length > 0 || (data_quality && data_quality.level !== 'high')
   )
@@ -222,7 +223,11 @@ export default function ResultsPage() {
               Your route verdict
             </h1>
             <p className="mt-1 text-sm text-muted md:text-base">
-              <strong className="text-accent-deep">{feasible_count} comfortable</strong>
+              {estimateOnlyCount > 0 ? (
+                <strong className="text-caution-text">{estimateOnlyCount} estimate only</strong>
+              ) : (
+                <strong className="text-accent-deep">{feasible_count} comfortable</strong>
+              )}
               {' · '}
               <strong className="text-caution-text">{marginal_count} tight</strong>
               {' · '}
@@ -249,7 +254,7 @@ export default function ResultsPage() {
 
       <WarningBanner warnings={fallback_warnings} dataQuality={data_quality} />
 
-      {feasible_count === 0 && recommendations.length > 0 && (
+      {feasible_count === 0 && estimateOnlyCount === 0 && recommendations.length > 0 && (
         <div className="flex items-start gap-2.5 rounded-card border border-caution bg-caution-tint p-4 text-sm text-caution-text">
           <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
           <p>
@@ -259,22 +264,37 @@ export default function ResultsPage() {
         </div>
       )}
 
-      {recommendations.length === 0 && (
-        <section className="rounded-modal border border-line bg-surface p-6 text-center md:p-8">
-          <h2 className="font-display text-xl font-bold text-ink">
-            No EVs fit your budget filter
-          </h2>
-          <p className="mx-auto mt-2 max-w-md text-sm text-muted">
-            Your budget or body-type filter excluded every EV we track (note: EVs without confirmed prices are also excluded when a price filter is set).
+      {estimateOnlyCount > 0 && (
+        <div className="flex items-start gap-2.5 rounded-card border border-caution bg-caution-tint p-4 text-sm text-caution-text">
+          <AlertIcon className="mt-0.5 h-5 w-5 shrink-0" />
+          <p>
+            <strong>Estimate only — route or elevation data was unavailable.</strong>{' '}
+            These results are not confirmed Comfortable verdicts until live route and elevation data load.
           </p>
-          <Link
-            to="/"
-            className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-control bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-deep"
-          >
-            Widen your budget
-          </Link>
-        </section>
+        </div>
       )}
+
+      {recommendations.length === 0 && (() => {
+        const seatWarning = fallback_warnings.find((w) => /seat/i.test(w))
+        return (
+          <section className="rounded-modal border border-line bg-surface p-6 text-center md:p-8">
+            <h2 className="font-display text-xl font-bold text-ink">
+              {seatWarning ? 'No EVs have enough seats' : 'No EVs fit your budget filter'}
+            </h2>
+            <p className="mx-auto mt-2 max-w-md text-sm text-muted">
+              {seatWarning
+                ? seatWarning
+                : 'Your budget or body-type filter excluded every EV we track (note: EVs without confirmed prices are also excluded when a price filter is set).'}
+            </p>
+            <Link
+              to="/"
+              className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-control bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-deep"
+            >
+              {seatWarning ? 'Adjust passengers' : 'Widen your budget'}
+            </Link>
+          </section>
+        )
+      })()}
 
       {top3.length > 0 && (
         <section aria-label="Top picks" className="space-y-4">

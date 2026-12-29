@@ -307,4 +307,52 @@ describe('ResultsPage', () => {
     expect(within(dqRow).getByText('Season-avg temp')).toBeInTheDocument()
     expect(within(dqRow).getByText(/Assumed specs \(Cd, usable battery\)/i)).toBeInTheDocument()
   })
+
+  it('shows a clear seat-count empty state when no EV has enough seats', async () => {
+    client.getScan.mockResolvedValueOnce({
+      id: 102,
+      created_at: '2026-12-29T10:00:00',
+      input: { round_trip: false, num_passengers: 7 },
+      output: {
+        ...FOUR_EV_OUTPUT,
+        scan_id: 102,
+        feasible_count: 0,
+        marginal_count: 0,
+        recommendations: [],
+        fallback_warnings: [
+          'No EVs have enough seats for 7 people (including the driver). Try lowering the passenger count.',
+        ],
+      },
+    })
+    renderResults('/results/102')
+    expect(await screen.findByRole('heading', { name: /No EVs have enough seats/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Adjust passengers/i })).toBeInTheDocument()
+    expect(screen.queryByText(/No EVs fit your budget filter/i)).not.toBeInTheDocument()
+  })
+
+  it('displays Estimate only badge and summary when backend marks fallback verdict', async () => {
+    client.getScan.mockResolvedValueOnce({
+      id: 103,
+      created_at: '2026-12-29T10:00:00',
+      input: { round_trip: false },
+      output: {
+        ...FOUR_EV_OUTPUT,
+        scan_id: 103,
+        feasible_count: 0,
+        marginal_count: 0,
+        fallback_warnings: ['OSRM route unavailable. Results are Estimate only.'],
+        recommendations: [
+          makeRec({ id: 1, name: 'Tata Nexon EV 45 kWh', verdict: 'Estimate only', price: 16.99, p10: 210, p50: 260, p90: 310, margin: 45, energy: 21.5, tieGroup: 0 }),
+        ],
+      },
+    })
+    renderResults('/results/103')
+    await screen.findByText(/Your route verdict/i)
+
+    const topSection = screen.getByRole('region', { name: /Top picks/i })
+    expect(within(topSection).getByText('Estimate only')).toBeInTheDocument()
+    expect(within(topSection).queryByText('Comfortable')).not.toBeInTheDocument()
+    expect(screen.getByText(/1 estimate only/i)).toBeInTheDocument()
+    expect(screen.queryByText(/No EV fits comfortably on a bad day/i)).not.toBeInTheDocument()
+  })
 })

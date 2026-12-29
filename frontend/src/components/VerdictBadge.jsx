@@ -36,6 +36,8 @@ function XCircleIcon({ className = 'h-4 w-4' }) {
 const VERDICT_STYLE = {
   Suitable: { classes: 'bg-accent-tint border-accent text-accent-deep', Icon: CheckCircleIcon },
   suitable: { classes: 'bg-accent-tint border-accent text-accent-deep', Icon: CheckCircleIcon },
+  'Estimate only': { classes: 'bg-caution-tint border-caution text-caution-text', Icon: WarningTriangleIcon },
+  estimate_only: { classes: 'bg-caution-tint border-caution text-caution-text', Icon: WarningTriangleIcon },
   Marginal: { classes: 'bg-caution-tint border-caution text-caution-text', Icon: WarningTriangleIcon },
   marginal: { classes: 'bg-caution-tint border-caution text-caution-text', Icon: WarningTriangleIcon },
   'Not suitable': { classes: 'bg-danger-tint border-danger text-danger-text', Icon: XCircleIcon },

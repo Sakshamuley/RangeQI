@@ -38,7 +38,7 @@ async def get_full_route(
     lon1: float,
     lat2: float,
     lon2: float,
-    season: str = "summer",
+    season: str | None = None,
     db: Any = None,
 ) -> dict[str, Any]:
     """
@@ -87,6 +87,21 @@ async def get_full_route(
     headwind_mps = compute_headwind_mps(wind_speed_mps, wind_direction_deg, bearing_deg)
 
     grad_segs = elev_result["gradient_segments"]
+    if route_result.get("fallback"):
+        factor = float(route_result.get("distance_factor", 1.0))
+        seg_lens = route_result.get("segment_lengths_m")
+        if factor > 0.0 and factor != 1.0:
+            scaled_segs: list[tuple[float, float]] = []
+            for idx, (g, length_m) in enumerate(grad_segs):
+                new_len = (
+                    float(seg_lens[idx])
+                    if seg_lens and idx < len(seg_lens) and seg_lens[idx] > 0.0
+                    else length_m * factor
+                )
+                scaled_grad = g * (length_m / new_len) if new_len > 0.0 else g
+                scaled_segs.append((scaled_grad, new_len))
+            grad_segs = scaled_segs
+
     raw_seg_speeds = route_result.get("segment_speeds_kmh") or []
     if len(raw_seg_speeds) != len(grad_segs):
         avg_spd = float(route_result["avg_speed_kmh"])
@@ -141,19 +156,19 @@ async def _cached_route(
         key = make_key("osrm_v2", lat1=round(lat1, 3), lon1=round(lon1, 3),
                        lat2=round(lat2, 3), lon2=round(lon2, 3))
         cached = cache_get(db, key)
-        if cached is not None:
+        if cached is not None and not cached.get("fallback"):
             from app.services.service_status import record_service_status
             record_service_status(
                 "osrm",
-                "degraded" if cached.get("fallback") else "ok",
-                cached.get("fallback_reason") or "Served from route cache",
+                "ok",
+                "Served from route cache",
                 cached=True,
             )
             return cached
 
     result = await fetch_osrm_route(lat1, lon1, lat2, lon2)
 
-    if db is not None:
+    if db is not None and not result.get("fallback"):
         cache_set(db, key, result, ttl_seconds=ROUTE_TTL_S)
 
     return result
@@ -171,19 +186,19 @@ async def _cached_elevation(
                        lat2=round(lat2, 3), lon2=round(lon2, 3),
                        n=len(waypoints))
         cached = cache_get(db, key)
-        if cached is not None:
+        if cached is not None and not cached.get("elevation_fallback"):
             from app.services.service_status import record_service_status
             record_service_status(
                 "elevation",
-                "degraded" if cached.get("elevation_fallback") else "ok",
-                cached.get("elevation_fallback_reason") or "Served from elevation cache",
+                "ok",
+                "Served from elevation cache",
                 cached=True,
             )
             return cached
 
     result = await get_elevation_profile(waypoints, segment_m=SEGMENT_LENGTH_M)
 
-    if db is not None:
+    if db is not None and not result.get("elevation_fallback"):
         # gradient_segments contains tuples — serialize as lists
         result_serializable = dict(result)
         result_serializable["gradient_segments"] = [

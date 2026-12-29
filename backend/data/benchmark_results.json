@@ -1,9 +1,9 @@
 {
   "ml_target": "energy",
   "model_metadata": {
-    "version": "energy-20261227T121946Z-cfb71142",
-    "created_at": "2026-12-27T12:19:46.194191+00:00",
-    "git_commit": "091100b",
+    "version": "energy-20261228T142533Z-cfb71142",
+    "created_at": "2026-12-28T14:25:33.774035+00:00",
+    "git_commit": "660ae2f",
     "ev_specs_hash": "cfb71142f38b56b95aace5ee57e361234245b54e6cf6082058aee5b86dcb5f29",
     "calibrated_params_hash": "33a0f313a975d75936082f012e978daf38f3b40b3e840e988874a5960c4e9ff4",
     "training_row_count": 5100,
@@ -148,9 +148,9 @@
   "runtime_speed_benchmark": {
     "n_evs": 17,
     "n_mc_draws_per_ev": 1000,
-    "ml_batch_ms": 12.92,
-    "direct_monte_carlo_ms": 1137.98,
-    "speedup_factor": 88.1
+    "ml_batch_ms": 15.0,
+    "direct_monte_carlo_ms": 1124.86,
+    "speedup_factor": 75.0
   },
   "simulated_comparison": {
     "label": "simulated",
@@ -503,5 +503,5 @@
       "mean_band_width_wh_per_km": 36.545
     }
   },
-  "note": "Simulated metrics are labelled 'simulated' (GroupKFold + held-out EVs). Road-test metrics are labelled 'road test' (16 Autocar India cases). Speed vs accuracy verdict: vectorised ML (energy) evaluates 17 EVs in 12.92 ms vs 1138.0 ms for 1000-draw Monte Carlo (88.1x faster). ml_energy selected (road-test MAE=10.40 Wh/km, coverage=88.2% vs Monte Carlo MAE=10.63 Wh/km, coverage=82.3%)."
+  "note": "Simulated metrics are labelled 'simulated' (GroupKFold + held-out EVs). Road-test metrics are labelled 'road test' (16 Autocar India cases). Speed vs accuracy verdict: vectorised ML (energy) evaluates 17 EVs in 15.00 ms vs 1124.9 ms for 1000-draw Monte Carlo (75.0x faster). ml_energy selected (road-test MAE=10.40 Wh/km, coverage=88.2% vs Monte Carlo MAE=10.63 Wh/km, coverage=82.3%)."
 }
